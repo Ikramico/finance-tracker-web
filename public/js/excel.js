@@ -16,6 +16,11 @@ const ensureXLSX = () => {
     }));
 };
 
+// Rows as arrays, always counting columns from A even when a sheet's used range starts further right.
+const sheetRows = (X, ws) => {
+  const rg = X.utils.decode_range(ws['!ref'] || 'A1');
+  return X.utils.sheet_to_json(ws, { header: 1, raw: true, defval: null, blankrows: true, range: { s: { r: 0, c: 0 }, e: rg.e } });
+};
 const serialDate = (s) => new Date(Math.round((s - 25569) * 864e5)).toISOString().slice(0, 10);
 const isNum = (v) => typeof v === 'number' && Number.isFinite(v);
 
@@ -40,8 +45,8 @@ function mapLedger(cat, me, other) {
 // Reads the Finance_Tracker.xlsx layout. X is the SheetJS library, buf an ArrayBuffer.
 function parseWorkbook(X, buf, cfg) {
   const wb = X.read(buf, { type: 'array' });
-  const rows = (n) => (wb.Sheets[n] ? X.utils.sheet_to_json(wb.Sheets[n], { header: 1, raw: true, defval: null, blankrows: true }) : []);
-  const me = cfg.me, other = cfg.investors.find((n) => n !== me) || 'Other investor';
+  const rows = (n) => (wb.Sheets[n] ? sheetRows(X, wb.Sheets[n]) : []);
+  const me = cfg.me, other = 'Other investor', GROUP = 'BDApps';
   const out = { apps: [], daily: [], led: [], base: [], skipped: [], cfg: {}, warnings: [] };
 
   // Daily: actual revenue and promo spend per app
@@ -88,7 +93,7 @@ function parseWorkbook(X, buf, cfg) {
       out.skipped.push({ d: serialDate(r[0]), type: r[2], cat: r[3], amt: r[4], why: m.skip });
       continue;
     }
-    out.led.push({ d: serialDate(r[0]), cat: m.cat, amt: r[4], note: r[5] == null ? null : String(r[5]), party: m.party || null });
+    out.led.push({ d: serialDate(r[0]), cat: m.cat, amt: r[4], note: r[5] == null ? null : String(r[5]), party: m.party || null, grp: GROUP });
   }
 
   // Setup: assumptions
@@ -98,12 +103,11 @@ function parseWorkbook(X, buf, cfg) {
     return r ? r[1] : undefined;
   };
   const set = (o, k, v) => { if (v !== undefined) o[k] = v; };
-  const c = out.cfg, cost = {};
-  c.apps = out.apps;
-  set(c, 'lag', val('Payout lag'));
+  const c = out.cfg, cost = {}, g = { investors: [me, other], partners: [[me, 50], [other, 50]] };
+  set(g, 'lag', val('Payout lag'));
   set(c, 'open', val("A's cash in hand"));
-  set(c, 'share', val("Your share of each app"));
-  set(c, 'pool', val('Investment-return pool share'));
+  set(g, 'share', val('Your share of each app'));
+  set(g, 'pool', val('Investment-return pool share'));
   set(c, 'bd', val("BDApps share of A"));
   set(c, 'promoBudget', val('Promo budget funded'));
   set(c, 'kw', val('Web promo'));
@@ -115,7 +119,7 @@ function parseWorkbook(X, buf, cfg) {
   set(c, 'c', val('Decay age'));
   set(c, 'b', val('Decay exponent'));
   const pa = val("A's share of the profit");
-  if (pa !== undefined) c.partners = [[me, +(pa * 100).toFixed(4)], [other, +((1 - pa) * 100).toFixed(4)]];
+  if (pa !== undefined) g.partners = [[me, +(pa * 100).toFixed(4)], [other, +((1 - pa) * 100).toFixed(4)]];
   set(cost, 'living', val('Living'));
   set(cost, 'medical', val('Medical'));
   set(cost, 'agency', val('Agency running'));
@@ -138,9 +142,9 @@ function parseWorkbook(X, buf, cfg) {
       c.loans.push({ name: String(r[0]), principal: r[1], rate: +(((r[2] || 0) * 100).toFixed(4)), months: r[3] || 12, first: isNum(r[4]) ? serialDate(r[4]).slice(0, 7) : '', before: 0 });
     }
   }
-  const names = new Set([...cfg.investors, ...cfg.partners.map((p) => p[0])]);
-  if (!names.has(other)) out.warnings.push(`Entries for "${other}" will not count: add that name under Investors and Profit partners in Settings.`);
-  if (!names.has(me)) out.warnings.push(`"You" is "${me}" but that name is not an investor or partner.`);
+  c.groups = { [GROUP]: { ...GDEF, ...g } };
+  c.apps = out.apps;
+  c.appGroup = Object.fromEntries(out.apps.map((x) => [x, GROUP]));
   return out;
 }
 
@@ -172,13 +176,13 @@ function importCard() {
     by[k][0]++;
     by[k][1] += r.amt;
   });
-  return `<div class=c style="border-color:var(--m)"><b>Ready to import</b>
+  return `<div class=c style="border-color:var(--g)"><b>Ready to import</b>
 <p>${IMP.daily.length} daily rows, ${IMP.led.length} ledger entries, ${IMP.base.length} baseline forecast rows${IMP.apps.length ? ', apps: ' + IMP.apps.map(esc).join(', ') : ''}.</p>
-<div class=w><table><tr><th>Ledger type<th>Entries<th>Amount</tr>${Object.entries(by).map(([k, v]) => `<tr><td>${esc(k)}<td>${v[0]}<td>${f(v[1])}</tr>`).join('')}</table></div>
+<div class=w><table class=n><tr><th>Ledger type<th>Entries<th>Amount</tr>${Object.entries(by).map(([k, v]) => `<tr><td>${esc(k)}<td>${v[0]}<td>${f(v[1])}</tr>`).join('')}</table></div>
 ${IMP.skipped.length ? `<small>${IMP.skipped.length} rows were left out (${[...new Set(IMP.skipped.map((s) => s.why))].map(esc).join('; ')}).</small><br>` : ''}
 ${IMP.warnings.map((w) => `<p class=neg>${esc(w)}</p>`).join('')}
-<label><input type=checkbox id=imr checked style="width:auto"> Replace everything in this workspace (untick to add to it; ledger entries would double if already imported)</label>
-<label><input type=checkbox id=imc checked style="width:auto"> Also apply the settings from the file (apps, shares, costs, loans, plan start)</label>
+<label class=ck><input type=checkbox id=imr checked> Replace everything in this workspace (untick to add to it; ledger entries would double if already imported)</label>
+<label class=ck><input type=checkbox id=imc checked> Also apply the settings from the file (apps and their people, shares, costs, loans, plan start)</label>
 <button onclick="doImport()">Import now</button> <button class=g onclick="IMP=null;render()">Cancel</button></div>`;
 }
 
@@ -192,8 +196,18 @@ const doImport = run(async () => {
   }
   if (useCfg && Object.keys(IMP.cfg).length) {
     const patch = { ...IMP.cfg };
+    if (IMP.json) {
+      delete patch.agencyId; // the Agency book link belongs to this account
+      delete patch.agFounder;
+    } else {
+      // Excel: the BDApps group and its apps are added to what you already have.
+      patch.groups = { ...W.cfg.groups, ...patch.groups };
+      patch.apps = [...new Set([...W.cfg.apps, ...patch.apps])];
+      patch.appGroup = { ...W.cfg.appGroup, ...patch.appGroup };
+    }
     if (patch.cost) patch.cost = { ...W.cfg.cost, ...patch.cost };
     await saveCfg(patch);
+    W.cfg = normCfg(W.cfg);
   }
   IMP = null;
   await load();

@@ -17,6 +17,11 @@ const init = () =>
     await Q('create table if not exists led(id serial primary key, ws int, d text, cat text, amt double precision, note text, party text, link text)');
     await Q('create table if not exists base(ws int, d text, app text, rev double precision, primary key(ws, d, app))');
     await Q('create table if not exists tries(k text, t bigint)');
+    await Q('alter table led add column if not exists grp text');
+    await Q('create table if not exists agency(id serial primary key, owner int, name text, cfg text)');
+    await Q('create table if not exists agency_m(agency int, uid int, primary key(agency, uid))');
+    await Q('create table if not exists agtx(id serial primary key, agency int, d text, type text, cat text, descr text, founder text, amt double precision, emp text, note text, src int)');
+    await Q('create table if not exists agemp(id serial primary key, agency int, name text, desig text, started text, ended text, monthly double precision)');
   })().catch((e) => {
     ready = null;
     throw e;
@@ -42,6 +47,7 @@ const norm = (s) => String(s || '').trim().toLowerCase();
 const fail = (res, code, e) => res.status(code).json({ e });
 const wrap = (fn) => (req, res, next) =>
   Promise.resolve(fn(req, res, next)).catch((e) => {
+    if (e.status) return fail(res, e.status, e.msg || 'Bad request');
     console.error(e);
     fail(res, 500, 'Server error');
   });
@@ -135,6 +141,7 @@ app.put('/api/ws/:id', own, wrap(async (req, res) => {
 }));
 
 app.delete('/api/ws/:id', own, wrap(async (req, res) => {
+  await Q('delete from agtx where src in (select id from led where ws = $1)', [req.w.id]);
   for (const t of ['daily', 'led', 'base']) await Q(`delete from ${t} where ws = $1`, [req.w.id]);
   await Q('delete from ws where id = $1', [req.w.id]);
   res.json({ ok: 1 });
@@ -142,12 +149,13 @@ app.delete('/api/ws/:id', own, wrap(async (req, res) => {
 
 app.get('/api/ws/:id/data', own, wrap(async (req, res) => {
   const id = req.w.id;
-  const [daily, led, base] = await Promise.all([
+  const [daily, led, base, agl] = await Promise.all([
     Q('select d, app, rev, web, push from daily where ws = $1', [id]),
     Q('select * from led where ws = $1 order by d desc, id desc', [id]),
     Q('select d, app, rev from base where ws = $1', [id]),
+    Q('select a.src, a.agency, a.type, a.cat from agtx a join led l on l.id = a.src where l.ws = $1', [id]),
   ]);
-  res.json({ daily, led, base });
+  res.json({ daily, led, base, agl });
 }));
 
 // ---- daily ---------------------------------------------------------------
@@ -161,23 +169,41 @@ app.put('/api/ws/:id/daily', own, wrap(async (req, res) => {
 }));
 
 // ---- ledger --------------------------------------------------------------
+const AG_TYPES = ['Earning', 'Expense', 'Investment', 'Withdrawal', 'Transfer'];
+const canBook = async (uid, book) => /^\d+$/.test(String(book)) && (await Q('select 1 from agency_m where agency = $1 and uid = $2', [book, uid])).length > 0;
+
+// Keeps the Agency book entry that mirrors a personal ledger entry in step with it.
+// agency = null removes the mirror; { book, type, cat, founder } creates or updates it.
+const syncAgency = async (uid, ledId, row, agency) => {
+  if (!agency) return Q('delete from agtx where src = $1', [ledId]);
+  if (!(await canBook(uid, agency.book))) throw Object.assign(new Error('bad'), { status: 400, msg: 'You are not a member of that Agency book' });
+  const type = ['Earning', 'Expense', 'Investment'].includes(agency.type) ? agency.type : 'Expense';
+  const founder = type === 'Earning' ? 'N/A' : text(agency.founder, 60) || 'N/A';
+  const vals = [+agency.book, row.d, type, text(agency.cat, 100) || 'Other', text(row.note || row.party || row.cat, 200), founder, +row.amt, text(row.note, 300), ledId];
+  const have = await Q('select id from agtx where src = $1', [ledId]);
+  if (have.length) await Q('update agtx set agency = $1, d = $2, type = $3, cat = $4, descr = $5, founder = $6, amt = $7, note = $8 where src = $9', vals);
+  else await Q('insert into agtx(agency, d, type, cat, descr, founder, amt, note, src) values($1, $2, $3, $4, $5, $6, $7, $8, $9)', vals);
+};
+
 app.post('/api/ws/:id/led', own, wrap(async (req, res) => {
-  const { d, cat, amt, note, party, kind } = req.body;
+  const { d, cat, amt, note, party, kind, grp, agency } = req.body;
   if (!isDate(d) || !(+amt > 0)) return fail(res, 400, 'Date and a positive amount are required');
-  const insert = 'insert into led(ws, d, cat, amt, note, party, link) values';
+  const insert = 'insert into led(ws, d, cat, amt, note, party, link, grp) values';
   if (kind === 'agency') {
-    // Client money passed straight to the agency: two linked entries, cash unchanged.
+    // Client money passed straight to the agency: two linked entries, your cash does not change.
     const link = crypto.randomBytes(6).toString('hex');
-    await Q(insert + "($1, $2, 'Client payment (pass-through)', $3, $4, $5, $6), ($1, $2, 'Sent to agency', $3, $4, $5, $6)", [req.w.id, d, +amt, text(note, 300), text(party, 100), link]);
+    const ids = await Q(insert + "($1, $2, 'Client payment (pass-through)', $3, $4, $5, $6, null), ($1, $2, 'Sent to agency', $3, $4, $5, $6, null) returning id", [req.w.id, d, +amt, text(note, 300), text(party, 100), link]);
+    if (agency && agency.book) await syncAgency(req.uid, ids[0].id, { d, amt, note: note || 'Client payment: ' + (party || ''), party, cat: 'Client Payment' }, { book: agency.book, type: 'Earning', cat: 'Client Payment' });
   } else {
     if (!cat) return fail(res, 400, 'Category is required');
-    await Q(insert + '($1, $2, $3, $4, $5, $6, null)', [req.w.id, d, text(cat, 100), +amt, text(note, 300), text(party, 100)]);
+    const [x] = await Q(insert + '($1, $2, $3, $4, $5, $6, null, $7) returning id', [req.w.id, d, text(cat, 100), +amt, text(note, 300), text(party, 100), text(grp, 100)]);
+    if (agency) await syncAgency(req.uid, x.id, { d, amt, note, party, cat }, agency);
   }
   res.json({ ok: 1 });
 }));
 
 app.put('/api/ws/:id/led/:lid', own, wrap(async (req, res) => {
-  const { d, cat, amt, note, party } = req.body;
+  const { d, cat, amt, note, party, grp } = req.body;
   if (!/^\d+$/.test(req.params.lid)) return res.sendStatus(404);
   if (!isDate(d) || !(+amt > 0)) return fail(res, 400, 'Date and a positive amount are required');
   const [row] = await Q('select * from led where id = $1 and ws = $2', [req.params.lid, req.w.id]);
@@ -187,14 +213,20 @@ app.put('/api/ws/:id/led/:lid', own, wrap(async (req, res) => {
     await Q('update led set d = $1, amt = $2, note = $3, party = $4 where ws = $5 and link = $6', [d, +amt, text(note, 300), text(party, 100), req.w.id, row.link]);
   } else {
     if (!cat) return fail(res, 400, 'Category is required');
-    await Q('update led set d = $1, cat = $2, amt = $3, note = $4, party = $5 where id = $6', [d, text(cat, 100), +amt, text(note, 300), text(party, 100), row.id]);
+    await Q('update led set d = $1, cat = $2, amt = $3, note = $4, party = $5, grp = $6 where id = $7', [d, text(cat, 100), +amt, text(note, 300), text(party, 100), text(grp, 100), row.id]);
   }
+  if ('agency' in req.body) await syncAgency(req.uid, row.id, { d, amt, note, party, cat: cat || row.cat }, req.body.agency);
+  else if (row.link) await Q('update agtx set d = $1, amt = $2 where src = $3', [d, +amt, row.id]);
   res.json({ ok: 1 });
 }));
 
 app.delete('/api/ws/:id/led/:lid', own, wrap(async (req, res) => {
   if (!/^\d+$/.test(req.params.lid)) return res.sendStatus(404);
-  await Q('delete from led where ws = $1 and (id = $2 or (link is not null and link = (select link from led where id = $2 and ws = $1)))', [req.w.id, req.params.lid]);
+  const gone = await Q('select id from led where ws = $1 and (id = $2 or (link is not null and link = (select link from led where id = $2 and ws = $1)))', [req.w.id, req.params.lid]);
+  for (const g of gone) {
+    await Q('delete from agtx where src = $1', [g.id]);
+    await Q('delete from led where id = $1', [g.id]);
+  }
   res.json({ ok: 1 });
 }));
 
@@ -206,7 +238,10 @@ app.post('/api/ws/:id/import', own, wrap(async (req, res) => {
   const { replace, daily = [], led = [], base = [] } = req.body;
   if ([daily, led, base].some((x) => !Array.isArray(x) || x.length > LIMIT)) return fail(res, 400, `Send at most ${LIMIT} rows per kind per request`);
   const id = req.w.id;
-  if (replace) for (const t of ['daily', 'led', 'base']) await Q(`delete from ${t} where ws = $1`, [id]);
+  if (replace) {
+    await Q('delete from agtx where src in (select id from led where ws = $1)', [id]);
+    for (const t of ['daily', 'led', 'base']) await Q(`delete from ${t} where ws = $1`, [id]);
+  }
 
   const dedupe = (rows, key) => [...new Map(rows.map((r) => [key(r), r])).values()];
   const dl = dedupe(daily.filter((r) => isDate(r.d) && r.app), (r) => r.d + '|' + r.app);
@@ -221,9 +256,9 @@ app.post('/api/ws/:id/import', own, wrap(async (req, res) => {
   const ll = led.filter((r) => isDate(r.d) && r.cat && +r.amt > 0);
   if (ll.length)
     await Q(
-      `insert into led(ws, d, cat, amt, note, party, link)
-       select $1::int, d, cat, amt, note, party, null from unnest($2::text[], $3::text[], $4::float8[], $5::text[], $6::text[]) as t(d, cat, amt, note, party)`,
-      [id, ll.map((r) => r.d), ll.map((r) => text(r.cat, 100)), ll.map((r) => +r.amt), ll.map((r) => text(r.note, 300)), ll.map((r) => text(r.party, 100))]
+      `insert into led(ws, d, cat, amt, note, party, link, grp)
+       select $1::int, d, cat, amt, note, party, null, grp from unnest($2::text[], $3::text[], $4::float8[], $5::text[], $6::text[], $7::text[]) as t(d, cat, amt, note, party, grp)`,
+      [id, ll.map((r) => r.d), ll.map((r) => text(r.cat, 100)), ll.map((r) => +r.amt), ll.map((r) => text(r.note, 300)), ll.map((r) => text(r.party, 100)), ll.map((r) => text(r.grp, 100))]
     );
 
   const bl = dedupe(base.filter((r) => isDate(r.d) && r.app && numOrNull(r.rev) != null), (r) => r.d + '|' + r.app);
@@ -237,10 +272,138 @@ app.post('/api/ws/:id/import', own, wrap(async (req, res) => {
   res.json({ daily: dl.length, led: ll.length, base: bl.length });
 }));
 
+// ---- agency books (shared between the founders) ----------------------------
+// Loads req.ag and checks the caller is a member of the book.
+const member = wrap(async (req, res, next) => {
+  if (!/^\d+$/.test(req.params.id)) return res.sendStatus(404);
+  const [b] = await Q('select a.* from agency a join agency_m m on m.agency = a.id where a.id = $1 and m.uid = $2', [req.params.id, req.uid]);
+  if (!b) return res.sendStatus(404);
+  req.ag = b;
+  next();
+});
+
+app.get('/api/agency', wrap(async (req, res) => {
+  const rows = await Q('select a.id, a.name, a.cfg, a.owner from agency a join agency_m m on m.agency = a.id where m.uid = $1 order by a.id', [req.uid]);
+  res.json(rows.map((b) => ({ ...b, cfg: JSON.parse(b.cfg || '{}'), mine: b.owner === req.uid })));
+}));
+
+app.post('/api/agency', wrap(async (req, res) => {
+  const [b] = await Q('insert into agency(owner, name, cfg) values($1, $2, $3) returning id', [req.uid, text(req.body.name, 80) || 'Agency', JSON.stringify(req.body.cfg || {})]);
+  await Q('insert into agency_m(agency, uid) values($1, $2)', [b.id, req.uid]);
+  res.json({ id: b.id });
+}));
+
+app.put('/api/agency/:id', member, wrap(async (req, res) => {
+  await Q('update agency set name = $1, cfg = $2 where id = $3', [text(req.body.name, 80) || req.ag.name, JSON.stringify(req.body.cfg || {}), req.ag.id]);
+  res.json({ ok: 1 });
+}));
+
+app.delete('/api/agency/:id', member, wrap(async (req, res) => {
+  if (req.ag.owner !== req.uid) return fail(res, 403, 'Only the person who created the book can delete it');
+  for (const t of ['agtx', 'agemp', 'agency_m']) await Q(`delete from ${t} where agency = $1`, [req.ag.id]);
+  await Q('delete from agency where id = $1', [req.ag.id]);
+  res.json({ ok: 1 });
+}));
+
+app.get('/api/agency/:id/data', member, wrap(async (req, res) => {
+  const id = req.ag.id;
+  const [tx, emp, mem] = await Promise.all([
+    Q('select * from agtx where agency = $1 order by d, id', [id]),
+    Q('select * from agemp where agency = $1 order by id', [id]),
+    Q('select u.u, a.owner = u.id as owner from agency_m m join users u on u.id = m.uid join agency a on a.id = m.agency where m.agency = $1 order by u.id', [id]),
+  ]);
+  res.json({ tx, emp, members: mem });
+}));
+
+// Add a founder by username. They must have registered first.
+app.post('/api/agency/:id/members', member, wrap(async (req, res) => {
+  const [u] = await Q('select id from users where u = $1', [norm(req.body.u)]);
+  if (!u) return fail(res, 404, 'No user with that username. Ask them to create an account first.');
+  await Q('insert into agency_m(agency, uid) values($1, $2) on conflict do nothing', [req.ag.id, u.id]);
+  res.json({ ok: 1 });
+}));
+
+app.delete('/api/agency/:id/members/:u', member, wrap(async (req, res) => {
+  if (req.ag.owner !== req.uid) return fail(res, 403, 'Only the owner can remove people');
+  const [u] = await Q('select id from users where u = $1', [norm(req.params.u)]);
+  if (u && u.id !== req.ag.owner) await Q('delete from agency_m where agency = $1 and uid = $2', [req.ag.id, u.id]);
+  res.json({ ok: 1 });
+}));
+
+const txVals = (b) => [b.d, b.type, text(b.cat, 100), text(b.descr, 200), text(b.founder, 60) || 'N/A', +b.amt, text(b.emp, 80), text(b.note, 300)];
+const txOk = (b) => isDate(b.d) && AG_TYPES.includes(b.type) && +b.amt > 0;
+
+app.post('/api/agency/:id/tx', member, wrap(async (req, res) => {
+  if (!txOk(req.body)) return fail(res, 400, 'Date, type and a positive amount are required');
+  await Q('insert into agtx(agency, d, type, cat, descr, founder, amt, emp, note) values($1, $2, $3, $4, $5, $6, $7, $8, $9)', [req.ag.id, ...txVals(req.body)]);
+  res.json({ ok: 1 });
+}));
+
+app.put('/api/agency/:id/tx/:tid', member, wrap(async (req, res) => {
+  if (!/^\d+$/.test(req.params.tid) || !txOk(req.body)) return fail(res, 400, 'Date, type and a positive amount are required');
+  const [t] = await Q('select src from agtx where id = $1 and agency = $2', [req.params.tid, req.ag.id]);
+  if (!t) return res.sendStatus(404);
+  if (t.src) return fail(res, 400, 'This entry comes from a personal ledger. Edit it there.');
+  await Q('update agtx set d = $1, type = $2, cat = $3, descr = $4, founder = $5, amt = $6, emp = $7, note = $8 where id = $9', [...txVals(req.body), req.params.tid]);
+  res.json({ ok: 1 });
+}));
+
+app.delete('/api/agency/:id/tx/:tid', member, wrap(async (req, res) => {
+  if (!/^\d+$/.test(req.params.tid)) return res.sendStatus(404);
+  const [t] = await Q('select src from agtx where id = $1 and agency = $2', [req.params.tid, req.ag.id]);
+  if (!t) return res.sendStatus(404);
+  if (t.src) return fail(res, 400, 'This entry comes from a personal ledger. Delete it there.');
+  await Q('delete from agtx where id = $1', [req.params.tid]);
+  res.json({ ok: 1 });
+}));
+
+const empVals = (b) => [text(b.name, 80), text(b.desig, 80), isDate(b.started) ? b.started : null, isDate(b.ended) ? b.ended : null, numOrNull(b.monthly)];
+app.post('/api/agency/:id/emp', member, wrap(async (req, res) => {
+  if (!text(req.body.name, 80)) return fail(res, 400, 'Name is required');
+  await Q('insert into agemp(agency, name, desig, started, ended, monthly) values($1, $2, $3, $4, $5, $6)', [req.ag.id, ...empVals(req.body)]);
+  res.json({ ok: 1 });
+}));
+app.put('/api/agency/:id/emp/:eid', member, wrap(async (req, res) => {
+  if (!/^\d+$/.test(req.params.eid) || !text(req.body.name, 80)) return fail(res, 400, 'Name is required');
+  await Q('update agemp set name = $1, desig = $2, started = $3, ended = $4, monthly = $5 where id = $6 and agency = $7', [...empVals(req.body), req.params.eid, req.ag.id]);
+  res.json({ ok: 1 });
+}));
+app.delete('/api/agency/:id/emp/:eid', member, wrap(async (req, res) => {
+  if (!/^\d+$/.test(req.params.eid)) return res.sendStatus(404);
+  await Q('delete from agemp where id = $1 and agency = $2', [req.params.eid, req.ag.id]);
+  res.json({ ok: 1 });
+}));
+
+// Bulk import (Excel or backup). Send at most 5,000 rows of each kind per request.
+app.post('/api/agency/:id/import', member, wrap(async (req, res) => {
+  const { replace, tx = [], emp = [] } = req.body;
+  if ([tx, emp].some((x) => !Array.isArray(x) || x.length > LIMIT)) return fail(res, 400, `Send at most ${LIMIT} rows per request`);
+  const id = req.ag.id;
+  if (replace) {
+    await Q('delete from agtx where agency = $1 and src is null', [id]);
+    await Q('delete from agemp where agency = $1', [id]);
+  }
+  const tl = tx.filter(txOk);
+  if (tl.length)
+    await Q(
+      `insert into agtx(agency, d, type, cat, descr, founder, amt, emp, note)
+       select $1::int, d, type, cat, descr, founder, amt, emp, note from unnest($2::text[], $3::text[], $4::text[], $5::text[], $6::text[], $7::float8[], $8::text[], $9::text[]) as t(d, type, cat, descr, founder, amt, emp, note)`,
+      [id, tl.map((r) => r.d), tl.map((r) => r.type), tl.map((r) => text(r.cat, 100)), tl.map((r) => text(r.descr, 200)), tl.map((r) => text(r.founder, 60) || 'N/A'), tl.map((r) => +r.amt), tl.map((r) => text(r.emp, 80)), tl.map((r) => text(r.note, 300))]
+    );
+  const el = emp.filter((r) => text(r.name, 80));
+  if (el.length)
+    await Q(
+      `insert into agemp(agency, name, desig, started, ended, monthly)
+       select $1::int, name, desig, started, ended, monthly from unnest($2::text[], $3::text[], $4::text[], $5::text[], $6::float8[]) as t(name, desig, started, ended, monthly)`,
+      [id, el.map((r) => text(r.name, 80)), el.map((r) => text(r.desig, 80)), el.map((r) => (isDate(r.started) ? r.started : null)), el.map((r) => (isDate(r.ended) ? r.ended : null)), el.map((r) => numOrNull(r.monthly))]
+    );
+  res.json({ tx: tl.length, emp: el.length });
+}));
+
 // Malformed JSON etc.
 app.use((err, req, res, next) => {
   if (res.headersSent) return next(err);
-  fail(res, err.status || 500, err.status ? 'Bad request' : 'Server error');
+  fail(res, err.status || 500, err.msg || (err.status ? 'Bad request' : 'Server error'));
 });
 
 module.exports = app;

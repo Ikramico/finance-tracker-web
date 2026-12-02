@@ -7,9 +7,9 @@ function plan() {
   const p = planCalc(), cm = mo(today());
   const lines = ['Living', 'Medical', 'Agency', 'Tour', 'DPS', 'Other'];
   const row = (label, fn, cls = '') => `<tr class="${cls}"><td>${label}${p.months.map((x) => '<td class="' + (fn(x) < 0 ? 'neg' : '') + '">' + f(fn(x))).join('')}</tr>`;
-  return `<div class="c verdict ${p.ok ? 'ok' : 'bad'}"><b>${esc(p.verdict)}</b><br><small>Months up to now use your real ledger numbers. Later months use the forecast and the monthly costs from Settings. Change the start month, number of months and costs in Settings.</small></div>
+  return `<div class="hero ${p.ok ? '' : 'bad'}"><h2>${esc(p.verdict)}</h2><small>Months up to now use your real ledger numbers. Later months use the forecast and the monthly costs from Settings. Change the start month, number of months and costs in Settings.</small></div>
 <div class=c><b>Cash balance by month</b><div class=ch><canvas id=c6></canvas></div></div>
-<div class="c w"><b>Monthly plan (BDT)</b><table class=plan><tr><th>${''}${p.months.map((x) => `<th${x.m == cm ? ' style=color:var(--m)' : ''}>${x.m}`).join('')}</tr>
+<div class="c w"><b>Monthly plan (BDT)</b><table class="plan n"><tr><th>${''}${p.months.map((x) => `<th${x.m == cm ? ' style=color:var(--m)' : ''}>${x.m}`).join('')}</tr>
 <tr class=sec><td>Money in${p.months.map(() => '<td>').join('')}</tr>
 ${row('From the investment pool', (x) => x.pool)}${row('From the profit', (x) => x.prof)}${row('Other income', (x) => x.oi)}${row('New loan cash kept', (x) => x.nl)}${row('Total money in', (x) => x.moneyIn, 'tot')}
 <tr class=sec><td>Money out${p.months.map(() => '<td>').join('')}</tr>
@@ -25,9 +25,9 @@ function compare() {
   const sel = cr.find((r) => r.m == pvaMonth) || cr.filter((r) => r.hasBase).slice(-1)[0] || cr[0];
   const v = (a, b) => (b == null || a == null ? '' : f(a - b));
   return `<div class="c w"><b>Predicted vs actual revenue</b><br><small>Only days where you entered an actual are compared, so a month in progress is fair.</small>
-<table><tr><th>Month<th>Days<th>Predicted<th>Actual<th>Variance<th>%<th>Earning predicted<th>Earning received<th>Variance</tr>
+<table class=n><tr><th>Month<th>Days<th>Predicted<th>Actual<th>Variance<th>%<th>Earning predicted<th>Earning received<th>Variance</tr>
 ${cr.map((r) => `<tr style="cursor:pointer${sel && r.m == sel.m ? ';font-weight:700' : ''}" onclick="pvaMonth='${r.m}';render()"><td>${r.m}<td>${r.days}<td>${f(r.pred)}<td>${f(r.actual)}<td class="${r.actual - r.pred < 0 ? 'neg' : ''}">${v(r.actual, r.pred)}<td>${r.pred ? pct((r.actual - r.pred) / r.pred) : ''}<td>${r.ep == null ? '' : f(r.ep)}<td>${r.ea == null ? '' : f(r.ea)}<td>${r.ep == null || r.ea == null ? '' : v(r.ea, r.ep)}</tr>`).join('')}</table></div>
-${sel ? `<div class="c w"><b>${sel.m} by app</b> <small>tap a month above to change</small><table><tr><th>App<th>Predicted<th>Actual<th>Variance<th>%</tr>${sel.byApp.map((x) => `<tr><td>${esc(x.a)}<td>${f(x.p)}<td>${f(x.v)}<td class="${x.v - x.p < 0 ? 'neg' : ''}">${f(x.v - x.p)}<td>${x.p ? pct((x.v - x.p) / x.p) : ''}</tr>`).join('')}</table></div>` : ''}
+${sel ? `<div class="c w"><b>${sel.m} by app</b> <small>tap a month above to change</small><table class=n><tr><th>App<th>Predicted<th>Actual<th>Variance<th>%</tr>${sel.byApp.map((x) => `<tr><td>${esc(x.a)}<td>${f(x.p)}<td>${f(x.v)}<td class="${x.v - x.p < 0 ? 'neg' : ''}">${f(x.v - x.p)}<td>${x.p ? pct((x.v - x.p) / x.p) : ''}</tr>`).join('')}</table></div>` : ''}
 <div class=c><b>Predicted vs actual by month</b><div class=ch><canvas id=c8></canvas></div></div>`;
 }
 

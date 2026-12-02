@@ -1,6 +1,6 @@
 # Finance Tracker
 
-Daily app revenue, ledger, loans, investments, monthly plan and predicted-vs-actual, built from Finance_Tracker.xlsx.
+Daily app revenue, ledger, loans, investors per app, monthly plan, predicted-vs-actual and a shared agency book, built from Finance_Tracker.xlsx and the agency workbook.
 Plain JavaScript frontend (`public/`), one Express function (`api/index.js`), Neon Postgres.
 
 ## Deploy (GitHub + Vercel)
@@ -15,6 +15,13 @@ Plain JavaScript frontend (`public/`), one Express function (`api/index.js`), Ne
 5. Deploy. Vercel detects `bun.lock` and installs with bun automatically. Tables are created on the first request.
 6. Open `https://YOUR-APP.vercel.app/api/health`. You should see `{"ok":true}`. If you see a "Server not configured" message, a variable is missing; add it and redeploy.
 
+## Agency book (shared with Taqi)
+
+1. Taqi creates his own account on the same site.
+2. In the Agency tab (Settings), you add him by username. He then sees the agency book and nothing else of yours.
+3. First time: Agency tab > choose your agency Excel > preview > create the book and import.
+4. On any ledger entry, tick "Also record in the Agency book" (it ticks itself if the text says "agency"). Set who you are under Agency > Settings.
+
 ## First use
 
 Create an account, open Settings, choose your `Finance_Tracker.xlsx` under "Data", check the preview, and Import.
@@ -24,8 +31,10 @@ It reads the Daily, Ledger, Baseline and Setup sheets (apps, shares, costs, loan
 
     bun install
     cp .env.example .env     # fill in DATABASE_URL and SECRET
-    bunx vercel dev
+    bun run dev              # then open http://localhost:3000
 
 ## Android APK (optional)
 
 Edit `capacitor.config.json` and set `server.url` to your Vercel address, then add Capacitor (`bun add -d @capacitor/cli @capacitor/core @capacitor/android`, `bunx cap add android`, `bunx cap open android`).
+
+See `docs/DESIGN.md` for how it is built and `docs/RESEARCH.md` for the usability test script.

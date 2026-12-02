@@ -19,7 +19,7 @@ function forecastEngine(noPromo = false) {
 
 function buildForecast(noPromo) {
   const c = W.cfg, C = +c.c, B = +c.b, N = Math.max(1, +c.rebase || 7), lo = +c.fmin || 0.2, hi = +c.fmax || 3, off = +c.promoDelay || 0;
-  const gm = {}, gdA = {}, gdF = {}, fa = {};
+  const gm = {}, gdA = {}, gdF = {}, fa = {}, ga = {};
   const baseBy = {};
   D.base.forEach((r) => ((baseBy[r.app] = baseBy[r.app] || {})[r.d] = r.rev));
   const promoAll = D.daily.filter((r) => (r.web || 0) + (r.push || 0) > 0);
@@ -29,8 +29,10 @@ function buildForecast(noPromo) {
     if (!rs.length) continue;
     const actual = new Map(rs.map((r) => [r.d, r.rev]));
     const first = rs[0].d, last = rs[rs.length - 1].d, B0 = baseBy[a], mine = promoAll.filter((r) => r.app == a);
+    ga[a] = {};
     for (const r of rs) {
       gm[mo(r.d)] = (gm[mo(r.d)] || 0) + r.rev;
+      ga[a][mo(r.d)] = (ga[a][mo(r.d)] || 0) + r.rev;
       gdA[r.d] = (gdA[r.d] || 0) + r.rev;
     }
     let model, factor = 1, to, from;
@@ -69,46 +71,62 @@ function buildForecast(noPromo) {
       if (actual.has(t)) continue;
       const v = model(t) * (t > last ? factor : 1);
       gm[mo(t)] = (gm[mo(t)] || 0) + v;
+      ga[a][mo(t)] = (ga[a][mo(t)] || 0) + v;
       if (t > last) {
         gdF[t] = (gdF[t] || 0) + v;
         fa[a][t] = v;
       }
     }
   }
-  return { gm, gdA, gdF, fa };
+  return { gm, ga, gdA, gdF, fa };
 }
 
-// Earning per month, who gets what, investor positions and cash.
+// Earning per month for every group (the people and percentages behind a set of apps),
+// who gets what, investor positions, and your cash.
 function calc() {
-  const c = W.cfg, me = c.me, lag = +c.lag || 0, E = forecastEngine();
-  const ms = [...new Set(Object.keys(E.gm).flatMap((k) => [k, nextM(k, lag)]))].sort();
-  const inv = (n) => ledSum((r) => r.cat === 'Invest: ' + n || r.cat === 'Invest (loan-funded): ' + n);
-  const iv = {};
-  c.investors.forEach((n) => {
-    const i = inv(n), r = ledSum((x) => x.cat === 'Return: ' + n);
-    iv[n] = { i, r, o: Math.max(0, i - r) };
-  });
-  const tot = sum(Object.values(iv), (x) => x.o);
-  const pp = sum(c.partners, (p) => p[1]) || 1;
-  const people = [...new Set([...c.investors, ...c.partners.map((p) => p[0])])];
-  const myPartner = (c.partners.find((p) => p[0] === me) || [0, 0])[1];
-  const rows = ms.map((m) => {
-    const gross = E.gm[m] || 0, exp = (E.gm[nextM(m, -lag)] || 0) * c.share;
-    const act = ledSum((r) => r.cat === 'Earning (received)' && mo(r.d) === m), earn = act || exp;
-    const sh = {};
-    people.forEach((n) => (sh[n] = 0));
-    let pm = 0;
-    if (c.investors.length) {
-      c.investors.forEach((n) => (sh[n] += earn * c.pool * (tot ? iv[n].o / tot : 1 / c.investors.length)));
-      if (c.investors.includes(me)) pm = earn * c.pool * (tot ? iv[me].o / tot : 1 / c.investors.length);
-    }
-    c.partners.forEach((p) => (sh[p[0]] += (earn * (1 - c.pool) * p[1]) / pp));
-    return { m, gross, earn, act: !!act, sh, people, pm, fm: (earn * (1 - c.pool) * myPartner) / pp };
+  const c = W.cfg, me = c.me, E = forecastEngine();
+  const G = {};
+  for (const g of groupNames()) {
+    const gc = c.groups[g], lag = +gc.lag || 0, apps = c.apps.filter((a) => c.appGroup[a] === g);
+    const gl = (fn) => ledSum((r) => grpOf(r) === g && fn(r));
+    const gross = (m) => sum(apps, (a) => (E.ga[a] && E.ga[a][m]) || 0);
+    const months = [...new Set(apps.flatMap((a) => Object.keys(E.ga[a] || {})))];
+    const ms = [...new Set(months.flatMap((k) => [k, nextM(k, lag)]))].sort();
+    const iv = {};
+    gc.investors.forEach((n) => {
+      const i = gl((r) => r.cat === 'Invest: ' + n || r.cat === 'Invest (loan-funded): ' + n), r = gl((x) => x.cat === 'Return: ' + n);
+      iv[n] = { i, r, o: Math.max(0, i - r) };
+    });
+    const tot = sum(Object.values(iv), (x) => x.o);
+    const partners = gc.partners.length ? gc.partners : [[me, 100]];
+    const pp = sum(partners, (p) => +p[1] || 0) || 1;
+    const people = [...new Set([...gc.investors, ...partners.map((p) => p[0])])];
+    const poolOn = gc.investors.length > 0 && tot > 0 ? +gc.pool || 0 : 0; // nothing left to repay: it all goes to profit
+    const rows = ms.map((m) => {
+      const exp = gross(nextM(m, -lag)) * gc.share;
+      const act = gl((r) => r.cat === 'Earning (received)' && mo(r.d) === m), earn = act || exp;
+      const sh = {};
+      people.forEach((n) => (sh[n] = 0));
+      let pm = 0;
+      gc.investors.forEach((n) => (sh[n] += (earn * poolOn * iv[n].o) / tot));
+      if (iv[me]) pm = (earn * poolOn * iv[me].o) / tot;
+      partners.forEach((p) => (sh[p[0]] += (earn * (1 - poolOn) * p[1]) / pp));
+      const mp = partners.find((p) => p[0] === me);
+      return { m, gross: gross(m), earn, act: !!act, sh, pm, fm: mp ? (earn * (1 - poolOn) * mp[1]) / pp : 0 };
+    });
+    G[g] = { gc, apps, iv, tot, people, rows };
+  }
+  const months = [...new Set(Object.values(G).flatMap((x) => x.rows.map((r) => r.m)))].sort();
+  const rows = months.map((m) => {
+    const by = {};
+    for (const g of Object.keys(G)) by[g] = G[g].rows.find((r) => r.m === m) || { m, gross: 0, earn: 0, act: false, sh: {}, pm: 0, fm: 0 };
+    const all = Object.values(by);
+    return { m, by, gross: sum(all, (r) => r.gross), earn: sum(all, (r) => r.earn), act: all.some((r) => r.act), pm: sum(all, (r) => r.pm), fm: sum(all, (r) => r.fm) };
   });
   const cf = (r) => !c.cashFrom || r.d >= c.cashFrom;
   const cin = ledSum((r) => cf(r) && (/^(Other income|New loan)$/.test(r.cat) || isMine(r.cat, 'Return: ') || isMine(r.cat, 'Profit share: ')));
   const cout = ledSum((r) => cf(r) && (/^(Expense|Loan repayment)/.test(r.cat) || isMine(r.cat, 'Invest: ')));
-  return { rows, iv, cin, cout, cash: (+c.open || 0) + cin - cout, people, ...E };
+  return { rows, G, cin, cout, cash: (+c.open || 0) + cin - cout, outstanding: sum(Object.values(G), (x) => x.tot), ...E };
 }
 
 // ---- loans -----------------------------------------------------------------
@@ -138,7 +156,6 @@ function loanInfo() {
 function planCalc() {
   const c = W.cfg, k = calc(), li = loanInfo(), cm = mo(today()), me = c.me, cs = c.cost;
   const start = c.planStart || cm, N = Math.max(1, +c.planMonths || 13);
-  const byM = Object.fromEntries(k.rows.map((r) => [r.m, r]));
   const promoM = {};
   D.daily.forEach((r) => (promoM[mo(r.d)] = (promoM[mo(r.d)] || 0) + (r.web || 0) + (r.push || 0)));
   const cumPromo = (m) => sum(Object.keys(promoM).filter((x) => x <= m), (x) => promoM[x]);
@@ -146,11 +163,16 @@ function planCalc() {
   const months = [];
   let run = +c.open || 0, low = Infinity, firstNeg = null;
   for (let i = 0; i < N; i++) {
-    const m = nextM(start, i), r = byM[m];
-    const act = (cat) => ledSum((x) => x.cat === cat && mo(x.d) === m);
+    const m = nextM(start, i);
+    const act = (cat, g) => ledSum((x) => x.cat === cat && mo(x.d) === m && (!g || grpOf(x) === g));
     const has = (cat) => D.led.some((x) => x.cat === cat && mo(x.d) === m);
-    const poolA = act('Return: ' + me), profA = act('Profit share: ' + me);
-    const pool = poolA > 0 ? poolA : r ? r.pm : 0, prof = profA > 0 ? profA : r ? r.fm : 0;
+    // Per group: what you really received this month, otherwise the forecast.
+    let pool = 0, prof = 0;
+    for (const g of Object.keys(k.G)) {
+      const r = k.G[g].rows.find((x) => x.m === m), pa = act('Return: ' + me, g), fa = act('Profit share: ' + me, g);
+      pool += pa > 0 ? pa : r ? r.pm : 0;
+      prof += fa > 0 ? fa : r ? r.fm : 0;
+    }
     const oiA = act('Other income'), oi = oiA > 0 ? oiA : ((pool + prof) * (1 - c.bd)) / (c.bd || 1);
     const nl = act('New loan'), moneyIn = pool + prof + oi + nl;
     const line = (cat, fc) => (m < cm ? act(cat) : has(cat) ? act(cat) : fc);
@@ -182,34 +204,35 @@ function planCalc() {
 }
 
 // ---- predicted vs actual ---------------------------------------------------
-// "Predicted" is the saved baseline forecast (imported, or frozen from the Plan tab).
+// "Predicted" is the saved baseline forecast (imported, or frozen from Settings).
 function compareCalc() {
-  const c = W.cfg, lag = +c.lag || 0;
+  const c = W.cfg;
   const bkey = new Map(D.base.map((r) => [r.d + '|' + r.app, r.rev]));
-  const baseDays = {};
+  const days = {}, byGM = {};
   D.base.forEach((r) => {
-    const m = mo(r.d);
-    (baseDays[m] = baseDays[m] || new Set()).add(r.d);
+    const g = c.appGroup[r.app], m = mo(r.d);
+    (days[g + '|' + m] = days[g + '|' + m] || new Set()).add(r.d);
+    byGM[g + '|' + m] = (byGM[g + '|' + m] || 0) + r.rev;
   });
-  const baseM = {};
-  D.base.forEach((r) => (baseM[mo(r.d)] = (baseM[mo(r.d)] || 0) + r.rev));
-  const full = (m) => baseDays[m] && baseDays[m].size >= monthDays(m);
+  const full = (g, m) => days[g + '|' + m] && days[g + '|' + m].size >= monthDays(m);
   const months = [...new Set([...D.base.map((r) => mo(r.d)), ...D.daily.filter((r) => r.rev != null).map((r) => mo(r.d))])].sort();
   const rows = months.map((m) => {
     const act = D.daily.filter((r) => r.rev != null && mo(r.d) === m);
-    const days = new Set(act.map((r) => r.d)).size;
-    const pred = sum(act, (r) => bkey.get(r.d + '|' + r.app) || 0);
-    const actual = sum(act, (r) => r.rev);
+    const pred = sum(act, (r) => bkey.get(r.d + '|' + r.app) || 0), actual = sum(act, (r) => r.rev);
     const byApp = c.apps.map((a) => {
       const x = act.filter((r) => r.app === a);
-      const p = sum(x, (r) => bkey.get(r.d + '|' + a) || 0), v = sum(x, (r) => r.rev);
-      return { a, p, v };
+      return { a, p: sum(x, (r) => bkey.get(r.d + '|' + a) || 0), v: sum(x, (r) => r.rev) };
     });
-    // Earning received: predicted from last month's baseline revenue x your share.
-    const src = nextM(m, -lag);
-    const ep = full(src) ? baseM[src] * c.share : null;
+    // Earning received: last month's baseline revenue x your platform share, per group.
+    let ep = 0, ok = true;
+    for (const g of groupNames()) {
+      if (!c.apps.some((a) => c.appGroup[a] === g)) continue;
+      const src = nextM(m, -(+c.groups[g].lag || 0));
+      if (full(g, src)) ep += byGM[g + '|' + src] * c.groups[g].share;
+      else ok = false;
+    }
     const ea = ledSum((r) => r.cat === 'Earning (received)' && mo(r.d) === m);
-    return { m, days, pred, actual, byApp, ep, ea: ea || null, hasBase: pred > 0 };
+    return { m, days: new Set(act.map((r) => r.d)).size, pred, actual, byApp, ep: ok ? ep : null, ea: ea || null, hasBase: pred > 0 };
   });
   return { rows };
 }

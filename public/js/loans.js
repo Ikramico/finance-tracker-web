@@ -22,7 +22,7 @@ function loans() {
 <label>First instalment month<input id=ln5 type=month value="${e ? e.first : nextM(cm, 1)}"></label>
 <label>Already repaid before you started recording<input id=ln6 type=number step=any value="${e ? e.before || 0 : 0}"></label></div>
 <button onclick=saveLoan()>${e ? 'Save loan' : 'Add loan'}</button>${editLoan != null ? ' <button class=g onclick="editLoan=null;render()">Cancel</button>' : ''}</div>
-<div class="c w"><b>Instalment schedule</b><table><tr><th>Month${li.map((x) => '<th>' + esc(x.L.name)).join('')}<th>Total</tr>${months.map((m) => `<tr${m == cm ? ' style=font-weight:700' : ''}><td>${m}${m <= cm ? ' <small>paid</small>' : ''}${li.map((x) => '<td>' + f(x.sch[m] || 0)).join('')}<td>${f(sum(li, (x) => x.sch[m] || 0))}</tr>`).join('') || '<tr><td>Nothing scheduled</tr>'}</table></div>`;
+<div class="c w"><b>Instalment schedule</b><table class=n><tr><th>Month${li.map((x) => '<th>' + esc(x.L.name)).join('')}<th>Total</tr>${months.map((m) => `<tr${m == cm ? ' style=font-weight:700' : ''}><td>${m}${m <= cm ? ' <small>paid</small>' : ''}${li.map((x) => '<td>' + f(x.sch[m] || 0)).join('')}<td>${f(sum(li, (x) => x.sch[m] || 0))}</tr>`).join('') || '<tr><td>Nothing scheduled</tr>'}</table></div>`;
 }
 
 const saveLoan = run(async () => {

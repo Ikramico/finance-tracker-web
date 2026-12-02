@@ -24,10 +24,14 @@ const monthDays = (m) => {
   return new Date(Date.UTC(y, x, 0)).getUTCDate();
 };
 const sum = (arr, fn) => arr.reduce((s, x) => s + fn(x), 0);
+const bdt = (v) => (v < 0 ? '−' : '') + '৳' + f(Math.abs(v));
+const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const mlabel = (m, short) => MON[+m.slice(5, 7) - 1] + ' ' + (short ? m.slice(2, 4) : m.slice(0, 4));
 const pct = (v) => (v == null || !Number.isFinite(v) ? '' : (v * 100).toFixed(1) + '%');
 
-// Workspace defaults. Everything here can be changed in Settings.
+// Workspace defaults. Everything here can be changed in Settings or on the Apps tab.
 const DEF = {
+  me: 'A', apps: [], groups: {}, appGroup: {},
   c: 10.1, b: 1.1, kw: 25, kp: 40,        // decay and promo boost per 1,000 spent
   rebase: 7, fmin: 0.2, fmax: 3, promoDelay: 0, // re-basing on the last N real days, factor limits, days until promo pays
   open: 0, cashFrom: '',                    // opening cash, and the date cash counting starts
@@ -35,27 +39,41 @@ const DEF = {
   planStart: '', planMonths: 13, promoBudget: 0,
   cost: { living: 13500, medical: 5000, agency: 10500, dps: 5000, other: 0, tour: 15000, tourStart: 4, tourEvery: 3 },
   loans: [],
+  agencyId: null, agFounder: '',            // which Agency book is linked, and who you are in it
 };
+// A group is the people and percentages behind one or more apps.
+const GDEF = { share: 0.3785, lag: 1, pool: 0.7, investors: [], partners: [] };
 const TPL = {
-  a: {
-    apps: ['NoorKids', 'Newsdeck', 'NewsBriefAI', 'Predict', 'Labbaik', 'Match Feed', 'NewsQuicky'],
-    share: 0.3785, lag: 1, pool: 0.7, me: 'A',
-    investors: ['A', 'Other investor'],
-    partners: [['A', 50], ['Other investor', 50]],
-  },
-  solo: { apps: ['App 1'], share: 0.3785, lag: 1, pool: 0, me: 'Me', investors: ['Me'], partners: [['Me', 100]] },
+  apps: ['NoorKids', 'Newsdeck', 'NewsBriefAI', 'Predict', 'Labbaik', 'Match Feed', 'NewsQuicky'],
+  share: 0.3785, lag: 1, pool: 0.7, me: 'A',
+  investors: ['A', 'Other investor'],
+  partners: [['A', 50], ['Other investor', 50]],
 };
-const normCfg = (cfg) => ({
-  ...DEF,
-  ...cfg,
-  cost: { ...DEF.cost, ...((cfg && cfg.cost) || {}) },
-  loans: ((cfg && cfg.loans) || []).map((l) => ({ ...l })),
+const normCfg = (cfg) => {
+  const c = { ...DEF, ...cfg, cost: { ...DEF.cost, ...((cfg && cfg.cost) || {}) }, loans: ((cfg && cfg.loans) || []).map((l) => ({ ...l })) };
+  c.apps = c.apps.slice();
+  if (!c.groups || !Object.keys(c.groups).length) {
+    // Older workspaces had one set of people for every app: turn that into a single group.
+    c.groups = { Main: { share: c.share ?? GDEF.share, lag: c.lag ?? GDEF.lag, pool: c.pool ?? GDEF.pool, investors: (c.investors || []).slice(), partners: (c.partners || []).map((p) => p.slice()) } };
+  }
+  const names = Object.keys(c.groups);
+  for (const g of names) c.groups[g] = { ...GDEF, ...c.groups[g] };
+  c.appGroup = { ...(c.appGroup || {}) };
+  for (const a of c.apps) if (!c.groups[c.appGroup[a]]) c.appGroup[a] = names[0];
+  return c;
+};
+// The workspace config for a brand new account: your BDApps setup as one group.
+const starterCfg = () => ({
+  me: TPL.me, apps: TPL.apps, groups: { BDApps: { share: TPL.share, lag: TPL.lag, pool: TPL.pool, investors: TPL.investors, partners: TPL.partners } },
+  appGroup: Object.fromEntries(TPL.apps.map((a) => [a, 'BDApps'])),
 });
+const groupNames = () => Object.keys(W.cfg.groups);
+const grpOf = (r) => (r.grp && W.cfg.groups[r.grp] ? r.grp : groupNames()[0]);
 
 const M = document.getElementById('M');
 
 // State
-let T = localStorage.t, WS = [], W = null, D = { daily: [], led: [], base: [] };
+let T = localStorage.t, WS = [], W = null, D = { daily: [], led: [], base: [], agl: [] };
 let tab = 'dash', dd = today();
 
 const api = async (method, url, body) => {
@@ -84,60 +102,77 @@ function out() {
   render();
 }
 
+// ---- sign in ---------------------------------------------------------------
+let am = 'login', recQ = null; // sign-in mode: login, register or recover
+
 function authView() {
-  M.innerHTML = `<div class=c><h2>Finance Tracker</h2>
-<input id=u placeholder=Username autocapitalize=off autocomplete=username><br>
-<input id=p type=password placeholder="Password (8+ characters)" autocomplete=current-password><br>
-<small>Only for a new account or password recovery:</small><br>
-<input id=sq placeholder="Security question"><br><input id=sa placeholder="Security answer"><br><br>
-<button onclick="login('login')">Log in</button> <button class=g onclick="login('register')">Create account</button> <button class=g onclick="rec()">Forgot password</button></div>`;
+  const sample = [['Jan', 4200], ['Feb', 11800], ['Mar', 3100], ['Apr', -6400], ['May', -17900], ['Jun', -9200]];
+  const field = (id, label, type = 'text', extra = '') => `<label><span>${label}</span><input id=${id} type=${type} ${extra}></label>`;
+  const title = { login: 'Welcome back', register: 'Create your account', recover: 'Reset your password' }[am];
+  M.innerHTML = `<div class=auth><section class=brand>
+<div class=logo><i><svg viewBox="0 0 24 24"><path d="M4 17l6-6 4 4 6-8"/></svg></i>Finance Tracker</div>
+<h2>Know if the money covers the month.</h2>
+<p>Daily app revenue, investors, loans and your agency books in one place, with a plan that shows the month cash runs short.</p>
+<div><div class=rw>${sample.map(([m, v]) => `<div class="rc ${v < 0 ? 'neg' : ''}"><small>${m}</small><b>${v < 0 ? '−' : ''}${Math.abs(v / 1000).toFixed(1)}k</b></div>`).join('')}</div><small>Sample plan: green months have cash, red months are short.</small></div>
+</section>
+<section class=formside><form class=fcard onsubmit="authGo(event)" novalidate>
+<h1>${title}</h1>
+${am === 'recover' ? '<small>Answer your security question to set a new password.</small>' : ''}
+${am === 'recover' ? '' : `<div class=seg><button type=button class="${am === 'login' ? 'on' : ''}" onclick="am='login';authView()">Log in</button><button type=button class="${am === 'register' ? 'on' : ''}" onclick="am='register';authView()">Create account</button></div>`}
+<div class=stack>
+${field('u', 'Username', 'text', 'autocapitalize=off autocomplete=username autofocus')}
+${am === 'recover' && !recQ ? '' : field('p', am === 'recover' ? 'New password' : 'Password', 'password', `autocomplete=${am === 'login' ? 'current-password' : 'new-password'} ${am !== 'login' ? 'placeholder="At least 8 characters"' : ''}`)}
+${am === 'register' ? field('sq', 'Security question', 'text', 'placeholder="Used if you forget your password"') + field('sa', 'Security answer') : ''}
+${am === 'recover' && recQ ? `<label><span>${esc(recQ)}</span><input id=sa autocomplete=off></label>` : ''}
+</div>
+<div class=err id=aerr role=alert></div>
+<button class=go type=submit>${{ login: 'Log in', register: 'Create account', recover: recQ ? 'Set new password' : 'Continue' }[am]}</button>
+<div class=links>${am === 'recover' ? '<button type=button class=linkbtn onclick="am=\'login\';recQ=null;authView()">Back to log in</button>' : '<button type=button class=linkbtn onclick="am=\'recover\';recQ=null;authView()">Forgot password?</button>'}<span></span></div>
+</form></section></div>`;
 }
-const login = run(async (kind) => {
-  const j = await api('POST', '/' + kind, { u: $('u').value, pw: $('p').value, sq: $('sq').value, sa: $('sa').value });
-  T = j.token;
-  localStorage.t = T;
-  await boot();
-});
-const rec = run(async () => {
-  const u = $('u').value, j = await api('POST', '/recover', { u });
-  const sa = prompt(j.q);
-  if (!sa) return;
-  const pw = prompt('New password (8+ characters)');
-  if (!pw) return;
-  const k = await api('POST', '/recover', { u, sa, pw });
-  T = k.token;
-  localStorage.t = T;
-  await boot();
-});
+
+const authGo = async (e) => {
+  e.preventDefault();
+  const err = (m) => ($('aerr').textContent = m);
+  const u = $('u').value.trim();
+  try {
+    if (!u) return err('Enter your username.');
+    let j;
+    if (am === 'recover') {
+      if (!recQ) {
+        recQ = (await api('POST', '/recover', { u })).q;
+        return authView(), ($('u').value = u);
+      }
+      j = await api('POST', '/recover', { u, sa: $('sa').value, pw: $('p').value });
+    } else {
+      if (!$('p').value) return err('Enter your password.');
+      j = await api('POST', '/' + am, { u, pw: $('p').value, sq: am === 'register' ? $('sq').value : '', sa: am === 'register' ? $('sa').value : '' });
+    }
+    T = j.token;
+    localStorage.t = T;
+    localStorage.un = u.toLowerCase();
+    recQ = null;
+    await boot();
+  } catch (x) {
+    err(x.message);
+  }
+};
 
 const boot = run(async () => {
   WS = (await api('GET', '/ws')).map((w) => ({ ...w, cfg: normCfg(w.cfg) }));
   if (!WS.length) {
-    await api('POST', '/ws', { name: 'BDApps (A + partner)', cfg: TPL.a });
+    await api('POST', '/ws', { name: 'My finances', cfg: starterCfg() });
     return boot();
   }
-  W = WS.find((w) => w.id == localStorage.w) || WS[0];
-  await load();
+  W = WS[0]; // one workspace is all you need
+  await Promise.all([load(), loadAgency()]);
   render();
 });
 const load = async () => {
   D = await api('GET', `/ws/${W.id}/data`);
   D.base = D.base || [];
+  D.agl = D.agl || [];
 };
-const pick = run(async (id) => {
-  W = WS.find((w) => w.id == id);
-  localStorage.w = id;
-  await load();
-  render();
-});
-const newWs = run(async () => {
-  const n = prompt('Workspace name');
-  if (!n) return;
-  const a = confirm("OK = start from A's setup (70% investment pool / 30% profit, 50-50 partners).\nCancel = solo / fully custom (100% yours, edit in Settings).");
-  const j = await api('POST', '/ws', { name: n, cfg: a ? TPL.a : TPL.solo });
-  localStorage.w = j.id;
-  boot();
-});
 // Save changes to the workspace settings (merged into the current ones).
 const saveCfg = async (patch, name) => {
   const cfg = { ...W.cfg, ...patch };

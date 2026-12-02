@@ -6,9 +6,10 @@
     "node": ">=20"
   },
   "dependencies": {
-    "@neon/config": "^1.14.8",
-    "@neon/env": "^2.1.11",
     "@neondatabase/serverless": "^1.0.0",
     "express": "^4.21.0"
+  },
+  "scripts": {
+    "dev": "bun dev.js"
   }
 }
