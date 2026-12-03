@@ -15,6 +15,7 @@ Why: one user group, small data (a few thousand rows), and calculations that cha
 - `ws` one row per account: the workspace config (apps, groups, costs, loans) as JSON.
 - Group = the people and percentages behind one or more apps. Each app belongs to one group. Ledger rows carry `grp`, so two apps with different investors never mix.
 - `daily` (revenue and promo per app per day), `base` (saved baseline forecast), `led` (ledger).
+- `osrc` expected monthly amount per other-earning source (`sql/002_other_earning.sql`). Other earning entries are ordinary `led` rows with cat "Other income" and the source in `party`.
 - Agency: `agency` (book and settings), `agency_m` (who may open it), `agtx` (transactions), `agemp` (employees).
 - Mirror rule: an `agtx` row with `src` set came from a personal ledger entry. It is created, updated and deleted by that entry and is read-only inside the agency book. Taqi never sees the personal ledger, only the mirrored agency row.
 

@@ -105,26 +105,27 @@ function calc() {
     const pp = sum(partners, (p) => +p[1] || 0) || 1;
     const people = [...new Set([...gc.investors, ...partners.map((p) => p[0])])];
     const poolOn = gc.investors.length > 0 && tot > 0 ? +gc.pool || 0 : 0; // nothing left to repay: it all goes to profit
+    const mp = partners.find((p) => p[0] === me), part = (e) => (tot ? (e * poolOn) / tot : 0);
     const rows = ms.map((m) => {
       const exp = gross(nextM(m, -lag)) * gc.share;
       const act = gl((r) => r.cat === 'Earning (received)' && mo(r.d) === m), earn = act || exp;
       const sh = {};
       people.forEach((n) => (sh[n] = 0));
-      let pm = 0;
-      gc.investors.forEach((n) => (sh[n] += (earn * poolOn * iv[n].o) / tot));
-      if (iv[me]) pm = (earn * poolOn * iv[me].o) / tot;
+      gc.investors.forEach((n) => (sh[n] += part(earn) * iv[n].o));
       partners.forEach((p) => (sh[p[0]] += (earn * (1 - poolOn) * p[1]) / pp));
-      const mp = partners.find((p) => p[0] === me);
-      return { m, gross: gross(m), earn, act: !!act, sh, pm, fm: mp ? (earn * (1 - poolOn) * mp[1]) / pp : 0 };
+      // Your own share of an earning figure: investment return and profit. pmE/fmE use the expected earning only.
+      const mine = (e) => [iv[me] ? part(e) * iv[me].o : 0, mp ? (e * (1 - poolOn) * mp[1]) / pp : 0];
+      const [pm, fm] = mine(earn), [pmE, fmE] = mine(exp);
+      return { m, gross: gross(m), earn, exp, act: !!act, sh, pm, fm, pmE, fmE };
     });
     G[g] = { gc, apps, iv, tot, people, rows };
   }
   const months = [...new Set(Object.values(G).flatMap((x) => x.rows.map((r) => r.m)))].sort();
   const rows = months.map((m) => {
     const by = {};
-    for (const g of Object.keys(G)) by[g] = G[g].rows.find((r) => r.m === m) || { m, gross: 0, earn: 0, act: false, sh: {}, pm: 0, fm: 0 };
+    for (const g of Object.keys(G)) by[g] = G[g].rows.find((r) => r.m === m) || { m, gross: 0, earn: 0, exp: 0, act: false, sh: {}, pm: 0, fm: 0, pmE: 0, fmE: 0 };
     const all = Object.values(by);
-    return { m, by, gross: sum(all, (r) => r.gross), earn: sum(all, (r) => r.earn), act: all.some((r) => r.act), pm: sum(all, (r) => r.pm), fm: sum(all, (r) => r.fm) };
+    return { m, by, gross: sum(all, (r) => r.gross), earn: sum(all, (r) => r.earn), act: all.some((r) => r.act), pm: sum(all, (r) => r.pm), fm: sum(all, (r) => r.fm), pmE: sum(all, (r) => r.pmE), fmE: sum(all, (r) => r.fmE) };
   });
   const cf = (r) => !c.cashFrom || r.d >= c.cashFrom;
   const cin = ledSum((r) => cf(r) && (/^(Other income|New loan)$/.test(r.cat) || isMine(r.cat, 'Return: ') || isMine(r.cat, 'Profit share: ')));
@@ -154,16 +155,48 @@ function loanInfo() {
   });
 }
 
+// ---- other earning and one month at a glance --------------------------------
+// Promo spend above what the investors pay for is charged to your cash. Returns the charge for a month.
+function promoChargeFn() {
+  const c = W.cfg, promoM = {};
+  D.daily.forEach((r) => (promoM[mo(r.d)] = (promoM[mo(r.d)] || 0) + (r.web || 0) + (r.push || 0)));
+  const cum = (m) => sum(Object.keys(promoM).filter((x) => x <= m), (x) => promoM[x]);
+  const over = (m) => Math.max(0, cum(m) - (+c.promoBudget || 0));
+  return (m) => over(m) - over(nextM(m, -1));
+}
+
+// Expected other earning for a month: the sources you set on the Other earning tab.
+// With no sources yet it falls back to the old estimate (the apps are bd% of your income, the rest is other).
+function otherPred(m, appsShare) {
+  const S = D.osrc || [];
+  if (S.length) return sum(S.filter((s) => (!s.from_m || s.from_m <= m) && (!s.to_m || s.to_m >= m)), (s) => +s.monthly || 0);
+  return (appsShare * (1 - W.cfg.bd)) / (W.cfg.bd || 1);
+}
+
+// Predicted and actual earning and expense for one month, all sources together.
+//   apps = your share of the app earning (investment return + profit), other = the Other earning tab.
+function monthView(m) {
+  const c = W.cfg, k = calc(), cs = c.cost, me = c.me, li = loanInfo(), r = k.rows.find((x) => x.m === m);
+  const act = (cat) => ledSum((x) => x.cat === cat && mo(x.d) === m);
+  const n = monthsBetween(c.planStart || mo(today()), m) + 1, ts = +cs.tourStart || 0, te = Math.max(1, +cs.tourEvery || 1);
+  const tourF = ts && n >= ts && (n - ts) % te === 0 ? +cs.tour || 0 : 0;
+  const lines = [['Living', +cs.living || 0], ['Medical', +cs.medical || 0], ['Agency', +cs.agency || 0], ['Tour', tourF], ['DPS', +cs.dps || 0], ['Other', +cs.other || 0]]
+    .map(([label, pred]) => ({ label, pred, act: act('Expense: ' + label) }));
+  const promo = promoChargeFn()(m);
+  const predApps = r ? r.pmE + r.fmE : 0, actApps = act('Return: ' + me) + act('Profit share: ' + me);
+  const predOther = otherPred(m, predApps), actOther = act('Other income');
+  const predLoans = sum(li, (x) => (x.first <= m && m <= x.end ? x.total / Math.max(1, +x.L.months || 1) : 0)), actLoans = act('Loan repayment');
+  const predExp = sum(lines, (l) => l.pred) + promo, actExp = sum(lines, (l) => l.act) + promo;
+  return { m, lines, promo, predApps, actApps, predOther, actOther, predEarn: predApps + predOther, actEarn: actApps + actOther, predExp, actExp, predLoans, actLoans, platform: r ? r.earn : 0 };
+}
+
 // ---- monthly plan ------------------------------------------------------------
 // Money in and out for each plan month. Actual ledger numbers are used where they exist,
 // otherwise the forecast. Answers: can the cash cover the loans?
 function planCalc() {
   const c = W.cfg, k = calc(), li = loanInfo(), cm = mo(today()), me = c.me, cs = c.cost;
   const start = c.planStart || cm, N = Math.max(1, +c.planMonths || 13);
-  const promoM = {};
-  D.daily.forEach((r) => (promoM[mo(r.d)] = (promoM[mo(r.d)] || 0) + (r.web || 0) + (r.push || 0)));
-  const cumPromo = (m) => sum(Object.keys(promoM).filter((x) => x <= m), (x) => promoM[x]);
-  const over = (m) => Math.max(0, cumPromo(m) - (+c.promoBudget || 0));
+  const promoCh = promoChargeFn();
   const months = [];
   let run = +c.open || 0, low = Infinity, firstNeg = null;
   for (let i = 0; i < N; i++) {
@@ -177,7 +210,7 @@ function planCalc() {
       pool += pa > 0 ? pa : r ? r.pm : 0;
       prof += fa > 0 ? fa : r ? r.fm : 0;
     }
-    const oiA = act('Other income'), oi = oiA > 0 ? oiA : ((pool + prof) * (1 - c.bd)) / (c.bd || 1);
+    const oiA = act('Other income'), oi = oiA > 0 ? oiA : otherPred(m, pool + prof);
     const nl = act('New loan'), moneyIn = pool + prof + oi + nl;
     const line = (cat, fc) => (m < cm ? act(cat) : has(cat) ? act(cat) : fc);
     const n = i + 1, ts = +cs.tourStart || 0, te = Math.max(1, +cs.tourEvery || 1);
@@ -190,7 +223,7 @@ function planCalc() {
       'DPS': line('Expense: DPS', +cs.dps || 0),
       'Other': line('Expense: Other', +cs.other || 0),
     };
-    const promoCharge = over(m) - over(nextM(m, -1));
+    const promoCharge = promoCh(m);
     const expTotal = sum(Object.values(exp), (x) => x) + promoCharge;
     const loans = m <= cm ? act('Loan repayment') : sum(li, (x) => x.sch[m] || 0);
     const own = act('Invest: ' + me);

@@ -73,7 +73,7 @@ const grpOf = (r) => (r.grp && W.cfg.groups[r.grp] ? r.grp : groupNames()[0]);
 const M = document.getElementById('M');
 
 // State
-let T = localStorage.t, WS = [], W = null, D = { daily: [], led: [], base: [], agl: [] };
+let T = localStorage.t, WS = [], W = null, D = { daily: [], led: [], base: [], agl: [], osrc: [] };
 let tab = 'dash', dd = today();
 
 const api = async (method, url, body) => {
@@ -172,6 +172,7 @@ const load = async () => {
   D = await api('GET', `/ws/${W.id}/data`);
   D.base = D.base || [];
   D.agl = D.agl || [];
+  D.osrc = D.osrc || [];
 };
 // Save changes to the workspace settings (merged into the current ones).
 const saveCfg = async (patch, name) => {

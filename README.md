@@ -27,6 +27,19 @@ Plain JavaScript frontend (`public/`), one Express function (`api/index.js`), Ne
 Create an account, open Settings, choose your `Finance_Tracker.xlsx` under "Data", check the preview, and Import.
 It reads the Daily, Ledger, Baseline and Setup sheets (apps, shares, costs, loans, plan start).
 
+## Tabs
+
+- **Dashboard**: this month (predicted and actual earning and expense), the 12-month plan, BDApps, other earning, cash, spending and loans.
+- **BDApps**: Overview, Daily, Forecast, Promotion, Apps, Investments, Predicted vs actual.
+- **Other earning**: income that is not from the apps, with expected monthly amounts per source.
+- **Ledger, Loans, Plan, Agency, Settings**.
+
+## Database (SQL)
+
+The server creates its tables on the first request, so deploying is enough. The same statements are in `sql/`:
+`001_baseline.sql` (the schema before) and `002_other_earning.sql` (table `osrc` and an index on `led`).
+To run them yourself, paste each file into the Neon SQL editor, in order.
+
 ## Local run
 
     bun install

@@ -1,61 +1,89 @@
 'use strict';
-/* Dashboard: key numbers, charts and the monthly forecast. */
+/* Main dashboard, in this order: this month (predicted and actual earning and expense),
+   the 12-month plan, BDApps, other earning, then cash, spending and loans.
+   BDApps and the Agency are parts of the picture, not the whole of it. */
 
 let rng = 30;
 
 const fmtK = (v) => (v < 0 ? '−' : '') + (Math.abs(v) >= 1000 ? (Math.abs(v) / 1000).toFixed(Math.abs(v) >= 100000 ? 0 : 1) + 'k' : f(Math.abs(v)));
+const tile = (l, v, s) => `<div><small>${l}</small><div class="n ${v < 0 ? 'neg' : ''}">${bdt(v)}</div><small>${s}</small></div>`;
+const monthTitle = (m) => new Date(m + '-15T00:00:00').toLocaleDateString('en-GB', { month: 'long', year: 'numeric' });
+const sh = (title, sub, btn) => `<div class=sh><div><h2>${title}</h2>${sub ? '<small>' + sub + '</small>' : ''}</div>${btn || ''}</div>`;
+
+// A line of the month table. kind 'in': below plan is bad. kind 'out': above plan is bad.
+const dRow = (label, p, a, kind, cls = '') => {
+  const d = a - p, bad = kind === 'in' ? d < 0 : d > 0;
+  return `<tr class="${cls}"><td>${label}<td>${f(p)}<td>${f(a)}<td class="${d && bad ? 'neg' : ''}">${d > 0 ? '+' : d < 0 ? '−' : ''}${f(Math.abs(d))}</tr>`;
+};
 
 function dash() {
   if (!D.daily.length && !D.led.length) {
-    return `<div class=c><h3>Start here</h3><p>Nothing is recorded yet. Enter the first day of revenue, or bring in your Excel file.</p>
-<button onclick="tab='daily';render()">Enter daily revenue</button> <button class=g onclick="tab='set';render()">Import from Excel</button></div>`;
+    return `<div class=c><h3>Start here</h3><p>Nothing is recorded yet. Add your first earning or expense, or bring in your Excel file.</p>
+<button onclick="go('other')">Add other earning</button> <button class=g onclick="go('led')">Add to the ledger</button> <button class=g onclick="goBd('daily')">Enter app revenue</button> <button class=g onclick="go('set')">Import from Excel</button></div>`;
   }
-  const k = calc(), gn = groupNames(), t = today(), cm = mo(t), cur = k.rows.find((r) => r.m == cm) || { earn: 0 };
-  const rev30 = sum(Object.entries(k.gdA).filter(([d]) => d > add(t, -30) && d <= t), ([, v]) => v);
-  const owed = sum(loanInfo(), (x) => x.owed), pl = planCalc();
-  const stat = (l, v, s) => `<div><small>${l}</small><div class="n ${v < 0 ? 'neg' : ''}">${bdt(v)}</div><small>${s}</small></div>`;
-  const low = Math.min(...pl.months.map((x) => x.run));
-  const lastM = mlabel(pl.months[pl.months.length - 1].m);
+  const cm = mo(today());
+  return thisMonth(cm) + twelve() + sh('BDApps', 'App revenue, your share and the investors behind the apps.', `<button class=g onclick="goBd('over')">Open BDApps</button>`) + bdSummary() + otherSection(cm) + cashSection();
+}
+
+function thisMonth(cm) {
+  const v = monthView(cm), apps = (a, b) => `BDApps ${f(a)} · Other ${f(b)}`;
+  const pct0 = v.predEarn > 0 ? Math.round((v.actEarn / v.predEarn) * 100) + '% of predicted. ' : '';
+  return `${sh(monthTitle(cm), 'Predicted comes from the forecast and your monthly costs. Actual is what you have recorded so far.')}
+<div class=stats>${tile('Predicted earning', v.predEarn, apps(v.predApps, v.predOther))}${tile('Actual earning', v.actEarn, pct0 + apps(v.actApps, v.actOther))}${tile('Predicted expense', v.predExp, 'loan instalments ' + f(v.predLoans) + ' on top')}${tile('Actual expense', v.actExp, 'loans paid ' + f(v.actLoans))}</div>
+<div class="c w"><table class=n><tr><th>${monthTitle(cm)} (BDT)<th>Predicted<th>Actual<th>Difference</tr>
+<tr class=sec><td>Earning<td><td><td></tr>
+${dRow('BDApps (your share)', v.predApps, v.actApps, 'in')}${dRow('Other earning', v.predOther, v.actOther, 'in')}${dRow('Total earning', v.predEarn, v.actEarn, 'in', 'tot')}
+<tr class=sec><td>Expense<td><td><td></tr>
+${v.lines.map((l) => dRow(l.label, l.pred, l.act, 'out')).join('')}${v.promo ? dRow('Promo charged to you', v.promo, v.promo, 'out') : ''}${dRow('Total expense', v.predExp, v.actExp, 'out', 'tot')}
+<tr class=sec><td>Loans<td><td><td></tr>
+${dRow('Loan instalments', v.predLoans, v.actLoans, 'out')}
+${dRow('Left over this month', v.predEarn - v.predExp - v.predLoans, v.actEarn - v.actExp - v.actLoans, 'in', 'tot')}</table></div>`;
+}
+
+function twelve() {
+  const pl = planCalc(), k = calc(), li = loanInfo(), cm = mo(today());
+  const low = Math.min(...pl.months.map((x) => x.run)), lastM = mlabel(pl.months[pl.months.length - 1].m);
   const head = pl.ok ? `Cash covers every month through ${lastM}.` : `Cash runs short from ${mlabel(pl.firstNeg)}.`;
   const sub = pl.ok ? `Lowest balance in the plan: ${bdt(pl.low)}.` : `Extra money needed by ${lastM}: ${bdt(-pl.low)}.`;
-  return `<div class="hero ${pl.ok ? '' : 'bad'}"><div class=hd><div><h2>${esc(head)}</h2><small>${esc(sub)} Months up to now use what you really recorded.</small></div><button class=g onclick="tab='plan';render()">Open the plan</button></div>
+  const row = (label, fn, cls = '', hide) => (hide && !pl.months.some((x) => fn(x)) ? '' : `<tr class="${cls}"><td>${label}${pl.months.map((x) => '<td class="' + (fn(x) < 0 ? 'neg' : '') + '">' + f(fn(x))).join('')}</tr>`);
+  return `${sh('The plan, month by month', 'Months up to now use what you really recorded.')}
+<div class="hero ${pl.ok ? '' : 'bad'}"><div class=hd><div><h2>${esc(head)}</h2><small>${esc(sub)}</small></div><button class=g onclick="go('plan')">Open the plan</button></div>
 <div class=rw>${pl.months.map((x) => `<div class="rc ${x.run < 0 ? 'neg' : ''} ${x.run === low ? 'low' : ''}"><small>${mlabel(x.m, 1)}</small><b>${fmtK(x.run)}</b></div>`).join('')}</div></div>
-<div class=stats>${stat('Cash balance', k.cash, 'your money in minus out')}${stat('Revenue, last 30 days', rev30, 'all apps')}${stat('Earning this month', cur.earn, cur.act ? 'recorded' : 'estimated')}${stat('Still to recover', k.outstanding, 'all investors')}${stat('Loans still owed', owed, 'all loans')}</div>
-<div class=split><div class=c><div class=hd><b>Daily revenue: actual and forecast</b><span class=seg>${[14, 30, 60].map((n) => `<button class="${rng == n ? 'on' : ''}" onclick="rng=${n};render()">±${n} days</button>`).join('')}</span></div><div class="ch tall"><canvas id=c1></canvas></div></div>
-<div class=c><b>Your share by group</b><div class="ch tall"><canvas id=c2></canvas></div></div></div>
-<div class=cols><div class=c><b>Cash in and out</b><div class=ch><canvas id=c5></canvas></div></div><div class=c><b>Revenue by app, last 30 days</b><div class=ch><canvas id=c3></canvas></div></div><div class=c><b>Spending, last 30 days</b><div class=ch><canvas id=c4></canvas></div></div></div>
-<div class="c w" style=margin-top:16px><b>Monthly forecast (BDT)</b><br><small>Earning is the revenue of earlier months times the platform share (set per group on the Apps tab). Earning you record in the ledger replaces the estimate (*).</small>
-<table class=n><tr><th>Month<th>Revenue<th>Earning<th>Your share${gn.length > 1 ? gn.map((g) => '<th>' + esc(g)).join('') : ''}</tr>${k.rows.map((r) => `<tr${r.m == cm ? ' style=font-weight:650' : ''}><td>${r.m}<td>${f(r.gross)}<td>${f(r.earn)}${r.act ? '*' : ''}<td>${f(r.pm + r.fm)}${gn.length > 1 ? gn.map((g) => '<td>' + f(r.by[g].earn)).join('') : ''}</tr>`).join('')}</table></div>`;
+<div class=stats>${tile('Cash balance', k.cash, 'your money in minus out')}${tile('Lowest balance in plan', pl.low, mlabel(pl.months.find((x) => x.run === low).m))}${tile('Loans still owed', sum(li, (x) => x.owed), 'all loans')}${tile('Loan instalments next month', sum(li, (x) => x.sch[nextM(cm, 1)] || 0), mlabel(nextM(cm, 1)))}${tile('Still to recover', k.outstanding, 'all investors')}</div>
+<div class="c w"><table class="plan n"><tr><th>${pl.months.map((x) => `<th${x.m == cm ? ' style=color:var(--m)' : ''}>${x.m}`).join('')}</tr>
+${row('BDApps earning (your share)', (x) => x.pool + x.prof)}${row('Other earning', (x) => x.oi)}${row('New loan cash kept', (x) => x.nl, '', 1)}${row('Expenses', (x) => x.expTotal)}${row('Loan instalments', (x) => x.loans)}${row('Own money invested', (x) => x.own, '', 1)}${row('Left over (+) / short (−)', (x) => x.left, 'tot')}${row('Cash balance', (x) => x.run, 'tot')}</table></div>`;
+}
+
+function otherSection(cm) {
+  const v = monthView(cm), by = otherBySource(cm);
+  return `${sh('Other earning', 'Money that does not come from the apps.', `<button class=g onclick="go('other')">Open Other earning</button>`)}
+<div class=stats>${tile('Predicted this month', v.predOther, (D.osrc || []).length ? 'from your sources' : 'estimate from Settings')}${tile('Recorded this month', v.actOther, 'so far')}${tile('Last 3 months', sum([1, 2, 3], (i) => sum(otherRows(nextM(cm, -i)), (r) => r.amt)), 'recorded')}</div>
+<div class=split><div class=c><b>Predicted and recorded by month</b><div class=ch><canvas id=c9></canvas></div></div>${otherForm()}</div>
+${by.length ? `<div class="c w"><b>${monthTitle(cm)}: by source</b><table class=n><tr><th>Source<th>Predicted<th>Recorded</tr>${by.map((x) => `<tr><td>${esc(x.name)}<td>${f(x.pred)}<td>${f(x.act)}</tr>`).join('')}</table></div>` : ''}`;
+}
+
+function cashSection() {
+  const li = loanInfo();
+  return `${sh('Cash, spending and loans')}
+<div class=cols><div class=c><b>Cash in and out</b><div class=ch><canvas id=c5></canvas></div></div><div class=c><b>Spending, last 30 days</b><div class=ch><canvas id=c4></canvas></div></div></div>
+<div class="c w" style=margin-top:16px><div class=hd><b>Loans</b><button class=g onclick="go('loans')">Open Loans</button></div>
+<table class=n><tr><th>Loan<th>Still owed<th>Repaid<th>Next instalment<th>Last month</tr>${li.map((x) => `<tr><td>${esc(x.L.name)}<td>${f(x.owed)}<td style=min-width:110px><div class=bar><i style="width:${Math.min(100, x.pct * 100)}%"></i></div><small>${pct(x.pct)}</small><td>${f(x.next)}<td>${x.end}</tr>`).join('') || '<tr><td colspan=5>No loans yet</tr>'}</table></div>`;
 }
 
 function chartsDash() {
-  const k = calc(), t = today(), cm = mo(t), me = W.cfg.me, days = [];
-  for (let i = -rng; i <= rng; i++) days.push(add(t, i));
-  mk('c1', 'line', {
-    labels: days.map((d) => d.slice(5)),
-    datasets: [
-      { label: 'Actual', data: days.map((d) => k.gdA[d] ?? null), borderColor: PAL[0], backgroundColor: 'rgba(10,107,78,.12)', fill: true, spanGaps: true, tension: 0.25, pointRadius: 3, pointBackgroundColor: PAL[0] },
-      { label: 'Forecast', data: days.map((d) => (k.gdA[d] == null ? k.gdF[d] ?? null : null)), borderColor: PAL[2], borderDash: [6, 4], tension: 0.3, pointRadius: 0, spanGaps: true },
-    ],
-  }, { interaction: { mode: 'index', intersect: false }, scales: { x: { ticks: { maxTicksLimit: 8 } }, y: { beginAtZero: true } } });
-
-  const rs = k.rows.filter((r) => r.m >= nextM(cm, -3) && r.m <= nextM(cm, 6));
-  mk('c2', 'bar', { labels: rs.map((r) => r.m), datasets: groupNames().map((g, i) => ({ label: g, data: rs.map((r) => r.by[g].pm + r.by[g].fm), backgroundColor: PAL[i % 8], borderRadius: 4 })) },
-    { scales: { x: { stacked: true }, y: { stacked: true } } });
-
+  chartsBdRevenue();
+  chartsOther();
+  const t = today(), cm = mo(t), me = W.cfg.me;
   const isIn = (r) => /^(Other income|New loan)$/.test(r.cat) || r.cat == 'Return: ' + me || r.cat == 'Profit share: ' + me;
   const isOut = (r) => /^(Expense|Loan repayment)/.test(r.cat) || r.cat == 'Invest: ' + me;
   const ms = [...Array(6)].map((_, i) => nextM(cm, i - 5)), sm = (fn, m) => sum(D.led.filter((r) => fn(r) && mo(r.d) == m), (r) => r.amt);
   mk('c5', 'bar', { labels: ms, datasets: [
     { label: 'Money in', data: ms.map((m) => sm(isIn, m)), backgroundColor: PAL[0], borderRadius: 4 },
     { label: 'Money out', data: ms.map((m) => sm(isOut, m)), backgroundColor: PAL[4], borderRadius: 4 }] });
-
-  const g = (rows, key, val) => {
-    const o = {};
-    rows.forEach((r) => (o[key(r)] = (o[key(r)] || 0) + val(r)));
-    return o;
-  };
-  const pie = (o) => ({ labels: Object.keys(o), datasets: [{ data: Object.values(o), backgroundColor: PAL, borderWidth: 0 }] });
-  mk('c3', 'doughnut', pie(g(D.daily.filter((r) => r.rev != null && r.d > add(t, -30) && r.d <= t), (r) => r.app, (r) => r.rev)), { cutout: '62%' });
-  mk('c4', 'doughnut', pie(g(D.led.filter((r) => r.d > add(t, -30) && /^(Expense|Loan repayment)/.test(r.cat)), (r) => r.cat.replace('Expense: ', ''), (r) => r.amt)), { cutout: '62%' });
+  const o = {};
+  D.led.filter((r) => r.d > add(t, -30) && /^(Expense|Loan repayment)/.test(r.cat)).forEach((r) => {
+    const k = r.cat.replace('Expense: ', '');
+    o[k] = (o[k] || 0) + r.amt;
+  });
+  mk('c4', 'doughnut', { labels: Object.keys(o), datasets: [{ data: Object.values(o), backgroundColor: PAL, borderWidth: 0 }] }, { cutout: '62%' });
 }

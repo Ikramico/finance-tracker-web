@@ -158,7 +158,7 @@ const pickFile = run(async (input) => {
   if (/\.json$/i.test(file.name)) {
     const j = JSON.parse(new TextDecoder().decode(buf));
     if (!j || !Array.isArray(j.daily) || !Array.isArray(j.led)) throw new Error('This does not look like a Finance Tracker backup.');
-    IMP = { json: true, daily: j.daily, led: j.led, base: j.base || [], cfg: j.cfg || {}, skipped: [], warnings: [], apps: (j.cfg && j.cfg.apps) || [] };
+    IMP = { json: true, daily: j.daily, led: j.led, base: j.base || [], osrc: j.osrc || [], cfg: j.cfg || {}, skipped: [], warnings: [], apps: (j.cfg && j.cfg.apps) || [] };
   } else {
     const X = await ensureXLSX();
     IMP = parseWorkbook(X, buf, W.cfg);
@@ -192,7 +192,7 @@ const doImport = run(async () => {
   const CH = 1500, steps = Math.max(1, Math.ceil(Math.max(IMP.daily.length, IMP.led.length, IMP.base.length) / CH));
   for (let i = 0; i < steps; i++) {
     const sl = (a) => a.slice(i * CH, (i + 1) * CH);
-    await api('POST', `/ws/${W.id}/import`, { replace: replace && i === 0, daily: sl(IMP.daily), led: sl(IMP.led), base: sl(IMP.base) });
+    await api('POST', `/ws/${W.id}/import`, { replace: replace && i === 0, daily: sl(IMP.daily), led: sl(IMP.led), base: sl(IMP.base), ...(IMP.json && i === 0 ? { osrc: IMP.osrc || [] } : {}) });
   }
   if (useCfg && Object.keys(IMP.cfg).length) {
     const patch = { ...IMP.cfg };
@@ -225,12 +225,13 @@ const download = (name, blob) => {
   a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 2000);
 };
-const exportJson = () => download(`finance-backup-${today()}.json`, new Blob([JSON.stringify({ name: W.name, cfg: W.cfg, daily: D.daily, led: D.led, base: D.base })], { type: 'application/json' }));
+const exportJson = () => download(`finance-backup-${today()}.json`, new Blob([JSON.stringify({ name: W.name, cfg: W.cfg, daily: D.daily, led: D.led, base: D.base, osrc: D.osrc })], { type: 'application/json' }));
 const exportXlsx = run(async () => {
   const X = await ensureXLSX(), wb = X.utils.book_new(), sheet = (n, rows) => X.utils.book_append_sheet(wb, X.utils.json_to_sheet(rows), n);
   sheet('Daily', D.daily.slice().sort((a, b) => (a.d < b.d ? -1 : 1)).map((r) => ({ Date: r.d, App: r.app, Revenue: r.rev, 'Web promo': r.web, 'Push promo': r.push })));
   sheet('Ledger', D.led.slice().reverse().map((r) => ({ Date: r.d, Category: r.cat, Amount: r.amt, Note: r.note, Party: r.party })));
   sheet('Loans', loanInfo().map((x) => ({ Loan: x.L.name, Principal: x.L.principal, 'Annual interest %': x.L.rate, Months: x.L.months, 'First instalment': x.first, 'Total to repay': x.total, Paid: x.paid, 'Still owed': x.owed })));
+  sheet('Other earning sources', (D.osrc || []).map((s) => ({ Source: s.name, 'Expected a month': s.monthly, From: s.from_m, To: s.to_m })));
   sheet('Baseline', D.base.slice().sort((a, b) => (a.d < b.d ? -1 : 1)).map((r) => ({ Date: r.d, App: r.app, Revenue: r.rev })));
   X.writeFile(wb, `finance-tracker-${today()}.xlsx`);
 });

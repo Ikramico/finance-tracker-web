@@ -22,6 +22,9 @@ const init = () =>
     await Q('create table if not exists agency_m(agency int, uid int, primary key(agency, uid))');
     await Q('create table if not exists agtx(id serial primary key, agency int, d text, type text, cat text, descr text, founder text, amt double precision, emp text, note text, src int)');
     await Q('create table if not exists agemp(id serial primary key, agency int, name text, desig text, started text, ended text, monthly double precision)');
+    // 002_other_earning.sql
+    await Q('create table if not exists osrc(id serial primary key, ws int not null, name text not null, monthly double precision default 0, from_m text, to_m text, unique (ws, name))');
+    await Q('create index if not exists led_ws_cat_d on led(ws, cat, d)');
   })().catch((e) => {
     ready = null;
     throw e;
@@ -142,20 +145,21 @@ app.put('/api/ws/:id', own, wrap(async (req, res) => {
 
 app.delete('/api/ws/:id', own, wrap(async (req, res) => {
   await Q('delete from agtx where src in (select id from led where ws = $1)', [req.w.id]);
-  for (const t of ['daily', 'led', 'base']) await Q(`delete from ${t} where ws = $1`, [req.w.id]);
+  for (const t of ['daily', 'led', 'base', 'osrc']) await Q(`delete from ${t} where ws = $1`, [req.w.id]);
   await Q('delete from ws where id = $1', [req.w.id]);
   res.json({ ok: 1 });
 }));
 
 app.get('/api/ws/:id/data', own, wrap(async (req, res) => {
   const id = req.w.id;
-  const [daily, led, base, agl] = await Promise.all([
+  const [daily, led, base, agl, osrc] = await Promise.all([
     Q('select d, app, rev, web, push from daily where ws = $1', [id]),
     Q('select * from led where ws = $1 order by d desc, id desc', [id]),
     Q('select d, app, rev from base where ws = $1', [id]),
     Q('select a.src, a.agency, a.type, a.cat from agtx a join led l on l.id = a.src where l.ws = $1', [id]),
+    Q('select id, name, monthly, from_m, to_m from osrc where ws = $1 order by id', [id]),
   ]);
-  res.json({ daily, led, base, agl });
+  res.json({ daily, led, base, agl, osrc });
 }));
 
 // ---- daily ---------------------------------------------------------------
@@ -230,17 +234,37 @@ app.delete('/api/ws/:id/led/:lid', own, wrap(async (req, res) => {
   res.json({ ok: 1 });
 }));
 
+// ---- other earning sources -----------------------------------------------
+// One row per source with the amount expected each month. Saving a name that exists updates it.
+const isMonth = (s) => (typeof s === 'string' && /^\d{4}-\d{2}$/.test(s) ? s : null);
+app.post('/api/ws/:id/osrc', own, wrap(async (req, res) => {
+  const name = text(req.body.name, 80);
+  if (!name) return fail(res, 400, 'Source name is required');
+  await Q('insert into osrc(ws, name, monthly, from_m, to_m) values($1, $2, $3, $4, $5) on conflict(ws, name) do update set monthly = excluded.monthly, from_m = excluded.from_m, to_m = excluded.to_m',
+    [req.w.id, name, numOrNull(req.body.monthly) ?? 0, isMonth(req.body.from_m), isMonth(req.body.to_m)]);
+  res.json({ ok: 1 });
+}));
+
+app.delete('/api/ws/:id/osrc/:oid', own, wrap(async (req, res) => {
+  if (!/^\d+$/.test(req.params.oid)) return res.sendStatus(404);
+  await Q('delete from osrc where id = $1 and ws = $2', [req.params.oid, req.w.id]);
+  res.json({ ok: 1 });
+}));
+
 // ---- bulk import / backup restore / baseline --------------------------------
-// Body: { replace, daily: [{d, app, rev, web, push}], led: [{d, cat, amt, note, party}], base: [{d, app, rev}] }
+// Body: { replace, daily: [{d, app, rev, web, push}], led: [{d, cat, amt, note, party}], base: [{d, app, rev}], osrc: [{name, monthly, from_m, to_m}] }
+// osrc is only touched when it is sent (a JSON backup); an Excel import leaves your other-earning sources alone.
 // Send big imports in chunks of about 1,500 rows, with replace:true only on the first chunk.
 const LIMIT = 5000;
 app.post('/api/ws/:id/import', own, wrap(async (req, res) => {
-  const { replace, daily = [], led = [], base = [] } = req.body;
-  if ([daily, led, base].some((x) => !Array.isArray(x) || x.length > LIMIT)) return fail(res, 400, `Send at most ${LIMIT} rows per kind per request`);
+  const { replace, daily = [], led = [], base = [], osrc } = req.body;
+  const hasO = Array.isArray(osrc);
+  if ([daily, led, base, ...(hasO ? [osrc] : [])].some((x) => !Array.isArray(x) || x.length > LIMIT)) return fail(res, 400, `Send at most ${LIMIT} rows per kind per request`);
   const id = req.w.id;
   if (replace) {
     await Q('delete from agtx where src in (select id from led where ws = $1)', [id]);
     for (const t of ['daily', 'led', 'base']) await Q(`delete from ${t} where ws = $1`, [id]);
+    if (hasO) await Q('delete from osrc where ws = $1', [id]);
   }
 
   const dedupe = (rows, key) => [...new Map(rows.map((r) => [key(r), r])).values()];
@@ -269,7 +293,15 @@ app.post('/api/ws/:id/import', own, wrap(async (req, res) => {
        on conflict(ws, d, app) do update set rev = excluded.rev`,
       [id, bl.map((r) => r.d), bl.map((r) => text(r.app, 100)), bl.map((r) => +r.rev)]
     );
-  res.json({ daily: dl.length, led: ll.length, base: bl.length });
+  const ol = hasO ? dedupe(osrc.filter((r) => text(r.name, 80)), (r) => text(r.name, 80)) : [];
+  if (ol.length)
+    await Q(
+      `insert into osrc(ws, name, monthly, from_m, to_m)
+       select $1::int, name, monthly, from_m, to_m from unnest($2::text[], $3::float8[], $4::text[], $5::text[]) as t(name, monthly, from_m, to_m)
+       on conflict(ws, name) do update set monthly = excluded.monthly, from_m = excluded.from_m, to_m = excluded.to_m`,
+      [id, ol.map((r) => text(r.name, 80)), ol.map((r) => numOrNull(r.monthly) ?? 0), ol.map((r) => isMonth(r.from_m)), ol.map((r) => isMonth(r.to_m))]
+    );
+  res.json({ daily: dl.length, led: ll.length, base: bl.length, osrc: ol.length });
 }));
 
 // ---- agency books (shared between the founders) ----------------------------

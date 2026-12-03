@@ -14,8 +14,7 @@ function plan() {
 ${row('From the investment pool', (x) => x.pool)}${row('From the profit', (x) => x.prof)}${row('Other income', (x) => x.oi)}${row('New loan cash kept', (x) => x.nl)}${row('Total money in', (x) => x.moneyIn, 'tot')}
 <tr class=sec><td>Money out${p.months.map(() => '<td>').join('')}</tr>
 ${lines.map((l) => row(l, (x) => x.exp[l])).join('')}${row('Promo spend charged to you', (x) => x.promoCharge)}${row('Loan instalments', (x) => x.loans)}${row('Own money invested', (x) => x.own)}${row('Total money out', (x) => x.moneyOut, 'tot')}
-${row('Left over (+) / short (−)', (x) => x.left, 'tot')}${row('Cash balance', (x) => x.run, 'tot')}</table></div>
-${compare()}`;
+${row('Left over (+) / short (−)', (x) => x.left, 'tot')}${row('Cash balance', (x) => x.run, 'tot')}</table></div>`;
 }
 
 function compare() {
@@ -35,6 +34,9 @@ function chartsPlan() {
   const p = planCalc();
   mk('c6', 'bar', { labels: p.months.map((x) => x.m), datasets: [{ label: 'Cash balance', data: p.months.map((x) => x.run), backgroundColor: p.months.map((x) => (x.run < 0 ? PAL[4] : PAL[0])), borderRadius: 4 }] },
     { plugins: { legend: { display: false } } });
+}
+
+function chartsPva() {
   const cr = compareCalc().rows.filter((r) => r.pred > 0);
   mk('c8', 'bar', { labels: cr.map((r) => r.m), datasets: [
     { label: 'Predicted', data: cr.map((r) => r.pred), backgroundColor: PAL[2], borderRadius: 4 },

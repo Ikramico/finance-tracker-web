@@ -149,3 +149,10 @@ td button{height:30px;padding:0 10px}
 .dt{white-space:nowrap}
 .brand .rw{grid-auto-columns:minmax(0,1fr);overflow:visible}
 .rc b,.rc small{white-space:nowrap}
+
+/* ---------- dashboard sections ---------- */
+.sh{display:flex;justify-content:space-between;align-items:flex-end;gap:12px;margin:34px 0 12px;flex-wrap:wrap}
+.sh:first-child{margin-top:0}
+.sh h2{font-size:20px;letter-spacing:-.01em;margin:0}
+.sh small{display:block;margin-top:2px}
+.stats .n{overflow-wrap:anywhere}
