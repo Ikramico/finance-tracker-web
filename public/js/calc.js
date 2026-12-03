@@ -19,7 +19,7 @@ function forecastEngine(noPromo = false) {
 
 function buildForecast(noPromo) {
   const c = W.cfg, C = +c.c, B = +c.b, N = Math.max(1, +c.rebase || 7), lo = +c.fmin || 0.2, hi = +c.fmax || 3, off = +c.promoDelay || 0;
-  const gm = {}, gdA = {}, gdF = {}, fa = {}, ga = {};
+  const gm = {}, gdA = {}, gdF = {}, fa = {}, ga = {}, px = {}, lastBy = {};
   const baseBy = {};
   D.base.forEach((r) => ((baseBy[r.app] = baseBy[r.app] || {})[r.d] = r.rev));
   const promoAll = D.daily.filter((r) => (r.web || 0) + (r.push || 0) > 0);
@@ -29,27 +29,29 @@ function buildForecast(noPromo) {
     if (!rs.length) continue;
     const actual = new Map(rs.map((r) => [r.d, r.rev]));
     const first = rs[0].d, last = rs[rs.length - 1].d, B0 = baseBy[a], mine = promoAll.filter((r) => r.app == a);
+    lastBy[a] = last;
     ga[a] = {};
+    px[a] = {};
     for (const r of rs) {
       gm[mo(r.d)] = (gm[mo(r.d)] || 0) + r.rev;
       ga[a][mo(r.d)] = (ga[a][mo(r.d)] || 0) + r.rev;
       gdA[r.d] = (gdA[r.d] || 0) + r.rev;
     }
-    let model, factor = 1, to, from;
+    // level = the curve before promo boosts; boost = decaying extra revenue from promo spend
+    let level, boost, factor = 1, to, from;
     if (B0) {
       const bd = Object.keys(B0).sort(), bEnd = bd[bd.length - 1];
-      const level = (t) => (B0[t] != null ? B0[t] : t > bEnd ? B0[bEnd] * Math.pow(1 + day(t, bEnd) / C, -B) : 0);
-      const boost = (t) => {
+      level = (t) => (B0[t] != null ? B0[t] : t > bEnd ? B0[bEnd] * Math.pow(1 + day(t, bEnd) / C, -B) : 0);
+      boost = (t) => {
         let v = 0;
         for (const r of mine) if (day(t, r.d) - off >= 0) v += (((r.web || 0) * c.kw + (r.push || 0) * c.kp) / 1000) * Math.pow(1 + (day(t, r.d) - off) / C, -B);
         return v;
       };
-      model = (t) => level(t) + (noPromo ? 0 : boost(t));
       let num = 0, den = 0;
       for (let i = 0, t = last; i < N; i++, t = add(t, -1)) {
         if (actual.has(t)) {
           num += actual.get(t);
-          den += model(t); // only days you really entered, like the Excel
+          den += level(t) + (noPromo ? 0 : boost(t)); // only days you really entered, like the Excel
         }
       }
       factor = den > 0 && num > 0 ? Math.min(hi, Math.max(lo, num / den)) : 1;
@@ -58,9 +60,10 @@ function buildForecast(noPromo) {
     } else {
       // No baseline: average of the last 7 real days, decaying, plus promo spend entered after the last real day.
       const l7 = rs.slice(-7), avg = sum(l7, (r) => r.rev) / l7.length, sp = mine.filter((r) => r.d > last);
-      model = (t) => {
-        let v = avg * Math.pow(1 + day(t, last) / C, -B);
-        if (!noPromo) for (const r of sp) if (r.d <= t) v += (((r.web || 0) * c.kw + (r.push || 0) * c.kp) / 1000) * Math.pow(1 + day(t, r.d) / C, -B);
+      level = (t) => avg * Math.pow(1 + day(t, last) / C, -B);
+      boost = (t) => {
+        let v = 0;
+        for (const r of sp) if (r.d <= t) v += (((r.web || 0) * c.kw + (r.push || 0) * c.kp) / 1000) * Math.pow(1 + day(t, r.d) / C, -B);
         return v;
       };
       from = add(last, 1);
@@ -69,16 +72,16 @@ function buildForecast(noPromo) {
     fa[a] = {};
     for (let t = from; t <= to; t = add(t, 1)) {
       if (actual.has(t)) continue;
-      const v = model(t) * (t > last ? factor : 1);
+      // Days up to your last real entry that you skipped use the model as it is; later days are scaled by the factor.
+      const k = t > last ? factor : 1, ex = noPromo ? 0 : boost(t) * k, v = level(t) * k + ex;
       gm[mo(t)] = (gm[mo(t)] || 0) + v;
       ga[a][mo(t)] = (ga[a][mo(t)] || 0) + v;
-      if (t > last) {
-        gdF[t] = (gdF[t] || 0) + v;
-        fa[a][t] = v;
-      }
+      px[a][mo(t)] = (px[a][mo(t)] || 0) + ex;
+      gdF[t] = (gdF[t] || 0) + v;
+      fa[a][t] = v;
     }
   }
-  return { gm, ga, gdA, gdF, fa };
+  return { gm, ga, px, gdA, gdF, fa, lastBy };
 }
 
 // Earning per month for every group (the people and percentages behind a set of apps),
@@ -137,7 +140,8 @@ function loanInfo() {
   return W.cfg.loans.map((L) => {
     const key = String(L.name || '').trim().toLowerCase();
     const mine = D.led.filter((r) => r.cat === 'Loan repayment' && String(r.party || '').trim().toLowerCase() === key);
-    const total = loanTotal(L), before = +L.before || 0;
+    const added = sum(D.led.filter((r) => r.cat === 'New loan' && String(r.party || '').trim().toLowerCase() === key), (r) => r.amt);
+    const total = loanTotal(L) + added, before = +L.before || 0;
     const paid = before + sum(mine, (r) => r.amt), owed = Math.max(0, total - paid);
     const first = L.first || cm, end = nextM(first, Math.max(1, +L.months || 1) - 1);
     // Months up to now show what you really paid. Later months share what is left evenly.
@@ -146,7 +150,7 @@ function loanInfo() {
     const remaining = Math.max(0, total - before - sum(mine.filter((r) => mo(r.d) <= cm), (r) => r.amt));
     const s0 = first > nextM(cm, 1) ? first : nextM(cm, 1), cnt = monthsBetween(s0, end) + 1;
     if (remaining > 0 && cnt > 0) for (let i = 0, m = s0; i < cnt; i++, m = nextM(m, 1)) sch[m] = remaining / cnt;
-    return { L, total, paid, owed, pct: total ? paid / total : 0, first, end, sch, overdue: remaining > 0 && cnt <= 0 ? remaining : 0, next: cnt > 0 ? remaining / cnt : 0 };
+    return { L, total, added, paid, owed, pct: total ? paid / total : 0, first, end, sch, overdue: remaining > 0 && cnt <= 0 ? remaining : 0, next: cnt > 0 ? remaining / cnt : 0 };
   });
 }
 

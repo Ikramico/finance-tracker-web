@@ -237,8 +237,8 @@ const exportXlsx = run(async () => {
 
 // Saves today's forecast (per app, per day) as the baseline that later Actual numbers are compared with.
 const freezeBase = run(async () => {
-  const fa = forecastEngine(true).fa, rows = [];
-  for (const a of Object.keys(fa)) for (const [d, v] of Object.entries(fa[a])) rows.push({ d, app: a, rev: Math.round(v * 100) / 100 });
+  const E = forecastEngine(true), fa = E.fa, rows = [];
+  for (const a of Object.keys(fa)) for (const [d, v] of Object.entries(fa[a])) if (d > E.lastBy[a]) rows.push({ d, app: a, rev: Math.round(v * 100) / 100 });
   if (!rows.length) throw new Error('Enter some real daily revenue first, so there is a forecast to save.');
   if (!confirm(`Save the current forecast without promo boosts (${rows.length} app-days after each app's last real day) as the baseline? Existing baseline values for those days are replaced.`)) return;
   for (let i = 0; i < rows.length; i += 1500) await api('POST', `/ws/${W.id}/import`, { base: rows.slice(i, i + 1500) });

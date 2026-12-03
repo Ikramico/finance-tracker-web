@@ -34,16 +34,16 @@ function led() {
 <div class=stack>
 <label>Date<input type=date id=ld value="${e ? e.d : today()}"></label>
 ${gn.length > 1 && !linked ? `<label>People behind it<select id=lg onchange=fillCats()>${gn.map((g) => `<option${g == g0 ? ' selected' : ''}>${esc(g)}</option>`).join('')}</select></label>` : ''}
-<label>Category${linked ? `<select id=lc disabled><option>${esc(e.cat)}</option></select>` : `<select id=lc onchange=autoAg()>${list.map((x) => `<option${e && e.cat == x ? ' selected' : ''}>${esc(x)}</option>`).join('')}</select>`}</label>
+<label>Category${linked ? `<select id=lc disabled><option>${esc(e.cat)}</option></select>` : `<select id=lc onchange=catChanged()>${list.map((x) => `<option${e && e.cat == x ? ' selected' : ''}>${esc(x)}</option>`).join('')}</select>`}</label>
 <label>Amount<input id=la type=number step=any value="${e ? e.amt : ''}"></label>
-<label>App, loan or client<input id=lp list=parties oninput=autoAg() value="${e ? esc(e.party) : ''}"></label>
+<div id=pw class=stack style=margin:0>${partyHtml(e ? e.cat : list[0], e ? e.party : '')}</div>
 <label>Note<input id=ln oninput=autoAg() value="${e ? esc(e.note) : ''}"></label></div>
 <datalist id=parties>${parties.map((p) => `<option value="${esc(p)}">`).join('')}</datalist>
 ${AG.id && !linked ? `<div class=note style="margin-top:0"><label class=ck><input type=checkbox id=lag ${agOn ? 'checked' : ''} onchange="lagTouched=true;agToggle()"> Also record in the Agency book</label>
 <div id=lagx class=stack style="${agOn ? '' : 'display:none'}"><label>Agency entry type<select id=lat onchange=agType()>${['Expense', 'Investment', 'Earning'].map((t) => `<option value=${t}${al && al.type == t ? ' selected' : ''}>${t === 'Expense' ? 'Expense (I paid it)' : t === 'Investment' ? 'Investment (I put money in)' : 'Earning (client paid)'}</option>`).join('')}</select></label>
 <label>Agency category<select id=lac>${AGCATS.map((x) => `<option${(al ? al.cat : AGTYPE_CAT.Expense) == x ? ' selected' : ''}>${x}</option>`).join('')}</select></label></div></div>` : ''}
 <button onclick=saveL()>${e ? 'Save changes' : 'Add entry'}</button>${e ? ' <button class=g onclick="editId=null;render()">Cancel</button>' : ''}
-<p><small>For a loan repayment, put the loan name in “App, loan or client” so it counts against that loan. ${AG.id ? 'Typing “agency” in the category, name or note ticks the Agency box for you.' : ''} ${linked ? 'This is half of a client pass-through; both halves change together.' : ''}</small></p></div>
+<p><small>For a new loan or a repayment, pick the loan from the list. For a new loan, choose “New loan…” and type its name to add it to the Loans tab. ${AG.id ? 'Typing “agency” in the category, name or note ticks the Agency box for you.' : ''} ${linked ? 'This is half of a client pass-through; both halves change together.' : ''}</small></p></div>
 ${AG.id ? `<div class=c><b>Client money passed to the agency</b><p><small>The client pays you and you send all of it on. Two linked entries here (your cash does not change) and an Earning in the Agency book.</small></p>
 <div class=stack><label>Date<input type=date id=gd value=${today()}></label><label>Client<input id=gp></label><label>Amount<input id=ga type=number step=any></label><label>Note<input id=gn></label></div><button onclick=addG()>Record</button></div>` : ''}
 </div>
@@ -55,10 +55,36 @@ ${AG.id ? `<div class=c><b>Client money passed to the agency</b><p><small>The cl
 <table><tr><th>Date<th>Category<th style=text-align:right>Amount<th>Note<th></tr>${shown.slice(0, 200).map((r) => `<tr><td class=dt>${r.d}<td>${esc(r.cat)}${r.party ? ' <small>(' + esc(r.party) + ')</small>' : ''}${gn.length > 1 && r.grp ? ' <small>[' + esc(r.grp) + ']</small>' : ''}${D.agl.some((x) => x.src == r.id) ? ' <span class=tag>Agency</span>' : ''}<td style=text-align:right>${f(r.amt)}<td>${esc(r.note)}<td style=white-space:nowrap><button class=g onclick="editL(${r.id})">Edit</button> <button class=d onclick="delL(${r.id})">Delete</button></tr>`).join('')}</table></div></div>`;
 }
 
+// The "who" field changes with the category: a loan list for loans, free text otherwise.
+function partyHtml(cat, party) {
+  const names = W.cfg.loans.map((l) => l.name), p = String(party || '').trim(), known = names.find((n) => n.toLowerCase() === p.toLowerCase());
+  const canNew = cat === 'New loan';
+  if (cat === 'Loan repayment' && !names.length) return `<label>Loan name<input id=lp value="${esc(party)}"></label><small>No loans yet. Add one on the Loans tab, then pick it here.</small>`;
+  if (canNew || cat === 'Loan repayment') {
+    const newOn = canNew && ((p && !known) || !names.length);
+    return `<label>Loan<select id=lps onchange="loanPick();autoAg()">${names.map((n) => `<option${known === n && !newOn ? ' selected' : ''}>${esc(n)}</option>`).join('')}${canNew ? `<option value=__new${newOn ? ' selected' : ''}>New loan…</option>` : ''}</select></label>
+<label id=lnw style="${newOn ? '' : 'display:none'}">New loan name<input id=lp value="${newOn ? esc(p) : ''}"></label>`;
+  }
+  return `<label>App, client or other<input id=lp list=parties oninput=autoAg() value="${esc(party)}"></label>`;
+}
+const partyVal = () => {
+  const s = $('lps');
+  if (s) return s.value === '__new' ? $('lp').value.trim() : s.value;
+  return $('lp') ? $('lp').value.trim() : '';
+};
+const loanPick = () => {
+  $('lnw').style.display = $('lps').value === '__new' ? '' : 'none';
+};
+const catChanged = () => {
+  $('pw').innerHTML = partyHtml($('lc').value, partyVal());
+  autoAg();
+};
+
 // Rebuild the category list when another group is picked.
 const fillCats = () => {
   const sel = $('lc'), keep = sel.value;
   sel.innerHTML = catsFor($('lg').value).map((x) => `<option${x == keep ? ' selected' : ''}>${esc(x)}</option>`).join('');
+  catChanged();
 };
 const agToggle = () => {
   $('lagx').style.display = $('lag').checked ? '' : 'none';
@@ -70,7 +96,7 @@ const agType = () => {
 const autoAg = () => {
   const box = $('lag');
   if (!box || lagTouched) return;
-  const hit = /agency/i.test([$('lc').value, $('lp').value, $('ln').value].join(' '));
+  const hit = /agency/i.test([$('lc').value, partyVal(), $('ln').value].join(' '));
   if (box.checked !== hit) {
     box.checked = hit;
     agToggle();
@@ -92,7 +118,11 @@ const agencyBody = () => {
   return { book: AG.id, type, cat: $('lac').value, founder };
 };
 const saveL = run(async () => {
-  const party = $('lp').value, cat = $('lc').value, sel = $('lg');
+  const party = partyVal(), cat = $('lc').value, sel = $('lg');
+  if (cat === 'New loan' && $('lps') && $('lps').value === '__new' && !party) throw new Error('Type the name of the new loan.');
+  // A new loan that is not on the list yet is added to the Loans tab; its amount counts towards what you owe.
+  if (cat === 'New loan' && party && !W.cfg.loans.some((l) => l.name.trim().toLowerCase() === party.toLowerCase()))
+    await saveCfg({ loans: [...W.cfg.loans, { name: party, principal: 0, rate: 0, months: 12, first: nextM(mo(today()), 1), before: 0 }] });
   let grp = sel ? sel.value : groupNames()[0];
   if (cat === 'Earning (received)' && W.cfg.appGroup[party]) grp = W.cfg.appGroup[party];
   const b = { d: $('ld').value, cat, amt: $('la').value, note: $('ln').value, party, grp };
