@@ -22,7 +22,7 @@ function mk(id, type, data, opt = {}) {
   CH.push(new Chart(el, { type, data, options: { responsive: true, maintainAspectRatio: false, ...opt, plugins } }));
 }
 
-const CHARTS = { dash: chartsDash, invest: chartsInvest, plan: chartsPlan, agency: chartsAgency };
+const CHARTS = { dash: chartsDash, fc: chartsForecast, invest: chartsInvest, plan: chartsPlan, agency: chartsAgency };
 function charts() {
   CH.forEach((c) => c.destroy());
   CH = [];
@@ -33,6 +33,7 @@ function charts() {
 const IC = {
   dash: '<path d="M3 3h7v9H3zM14 3h7v5h-7zM14 12h7v9h-7zM3 16h7v5H3z"/>',
   daily: '<rect x=3 y=4 width=18 height=18 rx=2 /><path d="M16 2v4M8 2v4M3 10h18"/>',
+  fc: '<path d="M3 18c3-8 6-8 9-4s6 2 9-8"/><path d="M3 21h18"/>',
   led: '<path d="M4 4h16v16H4zM8 9h8M8 13h8M8 17h5"/>',
   apps: '<rect x=3 y=3 width=7 height=7 rx=1.5 /><rect x=14 y=3 width=7 height=7 rx=1.5 /><rect x=3 y=14 width=7 height=7 rx=1.5 /><path d="M17.5 14v7M14 17.5h7"/>',
   loans: '<path d="M3 10l9-6 9 6M5 10v9M9 10v9M15 10v9M19 10v9M3 21h18"/>',
@@ -41,7 +42,7 @@ const IC = {
   agency: '<rect x=2 y=7 width=20 height=14 rx=2 /><path d="M16 7V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v2"/>',
   set: '<path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/>',
 };
-const TABS = [['dash', 'Dashboard', dash], ['daily', 'Daily', daily], ['led', 'Ledger', led], ['apps', 'Apps', apps], ['loans', 'Loans', loans], ['invest', 'Investments', invest], ['plan', 'Plan', plan], ['agency', 'Agency', agency], ['set', 'Settings', set]];
+const TABS = [['dash', 'Dashboard', dash], ['daily', 'Daily', daily], ['fc', 'Forecast', forecast], ['led', 'Ledger', led], ['apps', 'Apps', apps], ['loans', 'Loans', loans], ['invest', 'Investments', invest], ['plan', 'Plan', plan], ['agency', 'Agency', agency], ['set', 'Settings', set]];
 
 function render() {
   if (!T) return authView();
