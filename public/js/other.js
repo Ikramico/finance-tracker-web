@@ -114,5 +114,5 @@ function chartsOther() {
   const cm = mo(today()), ms = [...Array(12)].map((_, i) => nextM(cm, i - 5)), ser = otherSeries(ms);
   mk('c9', 'bar', { labels: ms, datasets: [
     { label: 'Predicted', data: ser.map((x) => x.pred), backgroundColor: PAL[2], borderRadius: 4 },
-    { label: 'Recorded', data: ser.map((x) => x.act), backgroundColor: PAL[0], borderRadius: 4 }] }, {}, pickEarnMonth);
+    { label: 'Recorded', data: ser.map((x) => x.act), backgroundColor: PAL[9], borderRadius: 4 }] }, {}, pickEarnMonth);
 }

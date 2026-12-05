@@ -40,7 +40,7 @@ function chartsBdRevenue() {
   mk('c1', 'line', {
     labels: days.map((d) => d.slice(5)),
     datasets: [
-      { label: 'Actual', data: days.map((d) => k.gdA[d] ?? null), borderColor: PAL[0], backgroundColor: 'rgba(10,107,78,.12)', fill: true, spanGaps: true, tension: 0.25, pointRadius: 3, pointBackgroundColor: PAL[0] },
+      { label: 'Actual', data: days.map((d) => k.gdA[d] ?? null), borderColor: PAL[0], fill: true, spanGaps: true, tension: 0.25, pointRadius: 3, pointBackgroundColor: PAL[0] },
       { label: 'Forecast', data: days.map((d) => (k.gdA[d] == null ? k.gdF[d] ?? null : null)), borderColor: PAL[2], borderDash: [6, 4], tension: 0.3, pointRadius: 0, spanGaps: true },
     ],
   }, { scales: { x: { ticks: { maxTicksLimit: 8 } }, y: { beginAtZero: true } } }, (p) => {
@@ -49,7 +49,7 @@ function chartsBdRevenue() {
   });
 
   const rs = k.rows.filter((r) => r.m >= nextM(cm, -3) && r.m <= nextM(cm, 6));
-  mk('c2', 'bar', { labels: rs.map((r) => r.m), datasets: groupNames().map((g, i) => ({ label: g, data: rs.map((r) => r.by[g].fm), backgroundColor: PAL[i % 8], borderRadius: 4 })) },
+  mk('c2', 'bar', { labels: rs.map((r) => r.m), datasets: groupNames().map((g, i) => ({ label: g, data: rs.map((r) => r.by[g].fm), backgroundColor: PAL[i % PAL.length], borderRadius: 4 })) },
     { scales: { x: { stacked: true }, y: { stacked: true } } });
 
   const by = {};

@@ -112,7 +112,6 @@ function parseWorkbook(X, buf, cfg) {
   set(g, 'share', val('Your share of each app'));
   set(g, 'pool', val('Investment-return pool share'));
   set(c, 'bd', val("BDApps share of A"));
-  set(c, 'promoBudget', val('Promo budget funded'));
   set(c, 'kw', val('Web promo'));
   set(c, 'kp', val('Push promo'));
   set(c, 'rebase', val('Re-base each app'));

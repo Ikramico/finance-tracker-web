@@ -38,7 +38,7 @@ It reads the Daily, Ledger, Baseline and Setup sheets (apps, shares, costs, loan
 - The **+** button adds an expense, an earning or a loan entry from any screen.
 
 Investment return (your own money coming back) is money in but not earning. Earning is your profit from the apps plus other sources.
-Promotion is paid in advance (Settings, default 1 month before it runs).
+Promotion is paid in advance (Settings, default 1 month before it runs). Investor money in the ledger pays for promo first; only the promo above it is charged to your cash.
 
 ## Database (SQL)
 

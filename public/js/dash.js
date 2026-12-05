@@ -76,12 +76,12 @@ function cashSection() {
   return `${sh('Cash, spending and loans')}
 <div class=cols><div class=c><b>Cash in and out</b><div class=ch><canvas id=c5></canvas></div></div><div class=c><b>Spending, last 30 days</b><div class=ch><canvas id=c4></canvas></div></div></div>
 <div class="c w" style=margin-top:16px><div class=hd><b>Loans</b><button class=g onclick="go('loans')">Open Loans</button></div>
-<table class=n><tr><th>Loan<th>Still owed<th>Repaid<th>Next instalment<th>Last month</tr>${li.map((x) => `<tr><td>${esc(x.L.name)}<td>${f(x.owed)}<td style=min-width:110px><div class=bar><i style="width:${Math.min(100, x.pct * 100)}%"></i></div><small>${pct(x.pct)}</small><td>${f(x.next)}<td>${x.end}</tr>`).join('') || '<tr><td colspan=5>No loans yet</tr>'}</table></div>`;
+<table class=n><tr><th>Loan<th>Still owed<th>Repaid<th>Next instalment<th>Last month</tr>${li.map((x) => `<tr><td>${esc(x.L.name)}<td>${f(x.owed)}<td><div class=rg>${ring(x.pct, x.pct >= 1 ? 'var(--in)' : 'var(--actual)', 1)}<small>${pct(x.pct)}</small></div><td>${f(x.next)}<td>${x.end}</tr>`).join('') || '<tr><td colspan=5>No loans yet</tr>'}</table></div>`;
 }
 
 // Click a bar to open the screen behind it.
 function chartsMonth() {
-  const v = monthView(mo(today())), col = [PAL[2], PAL[0]];
+  const v = monthView(mo(today())), col = [PAL[2], PAL[9]];
   const open = { 'Investment return': () => goBd('invest'), 'BDApps earning': () => goBd('over'), 'Other earning': () => go('other'), Expense: () => go('exp'), Loans: () => go('loans'), 'Left over': () => go('plan') };
   mk('c13', 'bar', { labels: Object.keys(open), datasets: [
     { label: 'Predicted', data: [v.predRet, v.predApps, v.predOther, v.predExp, v.predLoans, v.predLeft], backgroundColor: col[0], borderRadius: 4 },

@@ -47,5 +47,5 @@ function chartsPva() {
   const cr = compareCalc().rows.filter((r) => r.pred > 0);
   mk('c8', 'bar', { labels: cr.map((r) => r.m), datasets: [
     { label: 'Predicted', data: cr.map((r) => r.pred), backgroundColor: PAL[2], borderRadius: 4 },
-    { label: 'Actual', data: cr.map((r) => r.actual), backgroundColor: PAL[0], borderRadius: 4 }] });
+    { label: 'Actual', data: cr.map((r) => r.actual), backgroundColor: PAL[9], borderRadius: 4 }] });
 }

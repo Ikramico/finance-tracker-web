@@ -2,7 +2,59 @@
 /* Navigation, chart helper and the main render loop. Loaded last. */
 
 let CH = [];
-const PAL = ['#0a6b4e', '#2c5a87', '#c98a1f', '#7b4b94', '#b83227', '#2f9aa8', '#7d9a2f', '#c24f87'];
+// Colours come from the CSS tokens in style.css, so one place sets the whole look.
+// Order: 0 money in / actual, 1 info, 2 forecast / predicted, 3 extra, 4 money out, then the rest for categories.
+const cssv = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+const PAL = ['--in', '--info', '--forecast', '--extra', '--out', '--teal', '--lime', '--pink', '--orange', '--actual', '--indigo', '--sun'].map(cssv);
+const rgba = (hex, a) => {
+  const h = hex.replace('#', ''), n = h.length === 3 ? h.replace(/./g, '$&$&') : h;
+  return `rgba(${parseInt(n.slice(0, 2), 16)},${parseInt(n.slice(2, 4), 16)},${parseInt(n.slice(4, 6), 16)},${a})`;
+};
+const isHex = (v) => typeof v === 'string' && /^#[0-9a-f]{3,6}$/i.test(v);
+// A bar fades from its colour to a softer tint across the chart (Chart.js resolves this before a bar has its final
+// size, so the gradient is measured on the chart area, not on the bar). For per-bar colours, pass the array.
+const barFill = (col) => (c) => {
+  const { ctx, chartArea } = c.chart, hex = Array.isArray(col) ? col[c.dataIndex] : col;
+  if (!chartArea || !isHex(hex)) return hex;
+  const h = c.chart.options.indexAxis === 'y', g = h ? ctx.createLinearGradient(chartArea.left, 0, chartArea.right, 0) : ctx.createLinearGradient(0, chartArea.top, 0, chartArea.bottom);
+  g.addColorStop(h ? 1 : 0, hex);
+  g.addColorStop(h ? 0 : 1, rgba(hex, 0.62));
+  return g;
+};
+// A line's area fills from its colour down to nothing.
+const areaFill = (hex) => (c) => {
+  const { ctx, chartArea } = c.chart;
+  if (!chartArea) return rgba(hex, 0.2);
+  const g = ctx.createLinearGradient(0, chartArea.top, 0, chartArea.bottom);
+  g.addColorStop(0, rgba(hex, 0.38));
+  g.addColorStop(1, rgba(hex, 0));
+  return g;
+};
+// The total (of the slices still shown) in the middle of a doughnut.
+const centerPlugin = {
+  id: 'center',
+  afterDraw(chart) {
+    if (chart.config.type !== 'doughnut') return;
+    const d = chart.data.datasets[0], t = sum(d.data, (v) => v || 0), meta = chart.getDatasetMeta(0).data[0];
+    if (!meta) return;
+    const shown = sum(d.data.filter((_, i) => chart.getDataVisibility(i)), (v) => v || 0), { ctx } = chart;
+    ctx.save();
+    ctx.textAlign = 'center';
+    ctx.fillStyle = cssv('--ink');
+    ctx.font = '700 ' + Math.max(15, Math.min(26, meta.innerRadius * 0.34)) + 'px ' + cssv('--f');
+    ctx.fillText(fmtK(shown), meta.x, meta.y + 2);
+    ctx.fillStyle = cssv('--mute');
+    ctx.font = '500 12px ' + cssv('--f');
+    ctx.fillText(shown === t ? 'total' : 'shown', meta.x, meta.y + 20);
+    ctx.restore();
+  },
+};
+
+// A completion ring for a share between 0 and 1. A full ring glows.
+const ring = (v, col = 'var(--in)', sm) => {
+  const p = Math.max(0, Math.min(100, Math.round((v || 0) * 100)));
+  return `<span class="ring ${sm ? 'sm' : ''} ${p >= 100 ? 'done' : ''}" style="--p:${p};--c:${col}"><b>${p >= 100 ? '✓' : p + '%'}</b></span>`;
+};
 
 // Draws a chart. Hover shows every series for that point (and the total or the difference), the legend toggles series,
 // and pick({label, index, ds}) runs when you click a bar, point or slice.
@@ -13,18 +65,32 @@ function mk(id, type, data, opt = {}, pick) {
     el.parentNode.innerHTML = '<div class=empty>No data yet</div>';
     return;
   }
-  Chart.defaults.color = getComputedStyle(document.body).color;
-  Chart.defaults.borderColor = 'rgba(128,140,138,.18)';
+  Chart.defaults.color = cssv('--mute');
+  Chart.defaults.borderColor = rgba(cssv('--mute').startsWith('#') ? cssv('--mute') : '#8fa59a', 0.14);
+  Chart.defaults.font.family = cssv('--f');
+  Chart.defaults.font.size = 12;
+  const SC = Chart.defaults.scales;
+  SC.category.grid = { ...SC.category.grid, display: false };
+  SC.linear.border = { ...SC.linear.border, display: false };
   const pie = type == 'doughnut', horiz = opt.indexAxis === 'y', stacked = !!(opt.scales && opt.scales.x && opt.scales.x.stacked);
   const val = (x) => (horiz ? x.parsed.x : x.parsed.y);
   data.datasets.forEach((d) => {
-    if (type == 'bar') Object.assign(d, { hoverBorderColor: 'rgba(255,255,255,.8)', hoverBorderWidth: 2 });
-    if (pie) d.hoverOffset = 12;
+    if (type == 'bar') {
+      const col = d.backgroundColor;
+      if (Array.isArray(col) ? col.every(isHex) : isHex(col)) d.backgroundColor = barFill(col);
+      Object.assign(d, { borderRadius: 8, borderSkipped: false, minBarLength: 5, maxBarThickness: 48, hoverBorderColor: cssv('--ink'), hoverBorderWidth: 2 });
+    }
+    if (type == 'line') {
+      const col = d.borderColor;
+      if (d.fill && isHex(col)) d.backgroundColor = areaFill(col);
+      Object.assign(d, { borderWidth: 3, tension: d.tension ?? 0.35, pointHoverRadius: 6, pointBackgroundColor: col, pointBorderColor: cssv('--surface'), pointBorderWidth: 2 });
+    }
+    if (pie) Object.assign(d, { hoverOffset: 14, borderRadius: 8, spacing: 3, borderWidth: 0 });
   });
   const plugins = {
-    legend: { position: 'bottom', labels: { boxWidth: 10, usePointStyle: true } },
+    legend: { position: 'bottom', labels: { boxWidth: 8, boxHeight: 8, usePointStyle: true, pointStyle: 'circle', padding: 16 } },
     tooltip: {
-      padding: 10, boxPadding: 4, usePointStyle: true,
+      padding: 12, boxPadding: 5, usePointStyle: true, cornerRadius: 10, backgroundColor: cssv('--raised'), titleColor: cssv('--ink'), bodyColor: cssv('--ink'), footerColor: cssv('--forecast'), borderColor: cssv('--line'), borderWidth: 1,
       callbacks: {
         label: (x) => {
           if (!pie) return ' ' + x.dataset.label + ': ' + f(val(x));
@@ -50,7 +116,9 @@ function mk(id, type, data, opt = {}, pick) {
       if (els.length) pick({ label: chart.data.labels[els[0].index], index: els[0].index, ds: els[0].datasetIndex });
     },
   };
-  CH.push(new Chart(el, { type, data, options: { responsive: true, maintainAspectRatio: false, animation: { duration: 450 }, interaction: pie ? {} : { mode: 'index', intersect: false }, ...click, ...opt, plugins } }));
+  // Bars rise one after another, rings sweep round.
+  const animation = { duration: 900, easing: 'easeOutQuart', delay: (c) => (c.type === 'data' && c.mode === 'default' ? c.dataIndex * 45 : 0) };
+  CH.push(new Chart(el, { type, data, plugins: pie ? [centerPlugin] : [], options: { responsive: true, maintainAspectRatio: false, animation, interaction: pie ? {} : { mode: 'index', intersect: false }, ...(pie ? { cutout: '68%' } : {}), ...click, ...opt, plugins } }));
 }
 
 const CHARTS = { dash: chartsDash, bd: chartsBd, other: chartsOther, exp: chartsExpense, loans: chartsLoans, plan: chartsPlan, agency: chartsAgency };

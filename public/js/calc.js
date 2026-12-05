@@ -181,9 +181,21 @@ const ecatPred = (e, m, ps) => (ecatDue(e, m, ps) ? +e.monthly || 0 : 0);
 function promoChargeFn() {
   const c = W.cfg, promoM = {};
   D.daily.forEach((r) => (promoM[mo(r.d)] = (promoM[mo(r.d)] || 0) + (r.web || 0) + (r.push || 0)));
-  const cum = (m) => sum(Object.keys(promoM).filter((x) => x <= m), (x) => promoM[x]);
-  const over = (m) => Math.max(0, cum(m) - (+c.promoBudget || 0));
   const lead = c.promoLead == null ? 1 : Math.max(0, Math.round(+c.promoLead || 0));
+  const first = Object.keys(promoM).filter((k) => promoM[k] > 0).sort()[0] || null;
+  const cum = (m) => sum(Object.keys(promoM).filter((x) => x <= m), (x) => promoM[x]);
+  // Promo is paid for with the money investors put in (loan-funded and other investors, not your own cash) from the first
+  // promo month on. Only the promo above that money reaches your cash. This is why the expense no longer jumps by the
+  // whole promo bill when the investors have already paid for it.
+  const funded = (m) => (first ? ledSum((r) => /^Invest/.test(r.cat) && !isMine(r.cat, 'Invest: ') && mo(r.d) >= first && mo(r.d) <= m) : 0);
+  const extra = +c.promoBudget || 0, memo = {};
+  const over = (m) => {
+    if (!first || m < first) return 0;
+    if (memo[m] != null) return memo[m];
+    let o = 0;
+    for (let k = first; k <= m; k = nextM(k, 1)) o = Math.max(o, cum(k) - extra - funded(nextM(k, -lead)));
+    return (memo[m] = o);
+  };
   const run = (m) => over(m) - over(nextM(m, -1));
   const paid = (m) => run(nextM(m, lead));
   paid.run = run;

@@ -49,11 +49,11 @@ function chartsForecast() {
   const labels = days.map((d) => d.slice(5));
   if (fcApp) {
     mk('c11', 'line', { labels, datasets: [
-      { label: 'Real', data: days.map((d) => (act.has(d + '|' + fcApp) ? act.get(d + '|' + fcApp) : null)), borderColor: PAL[0], backgroundColor: 'rgba(10,107,78,.12)', fill: true, spanGaps: true, tension: 0.25, pointRadius: 3 },
+      { label: 'Real', data: days.map((d) => (act.has(d + '|' + fcApp) ? act.get(d + '|' + fcApp) : null)), borderColor: PAL[0], fill: true, spanGaps: true, tension: 0.25, pointRadius: 3 },
       { label: 'Forecast', data: days.map((d) => (act.has(d + '|' + fcApp) ? null : val(fcApp, d))), borderColor: PAL[2], borderDash: [6, 4], spanGaps: true, tension: 0.3, pointRadius: 0 }] },
     { scales: { y: { beginAtZero: true } } });
   } else {
-    mk('c11', 'bar', { labels, datasets: c.apps.map((a, i) => ({ label: a, data: days.map((d) => val(a, d)), backgroundColor: PAL[i % 8] })) },
+    mk('c11', 'bar', { labels, datasets: c.apps.map((a, i) => ({ label: a, data: days.map((d) => val(a, d)), backgroundColor: PAL[i % PAL.length] })) },
       { scales: { x: { stacked: true, ticks: { maxTicksLimit: 12 } }, y: { stacked: true } } });
   }
 }

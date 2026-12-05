@@ -34,3 +34,14 @@ Every route needs a signed token. A workspace is readable only by its owner. An 
 2. Per-person permissions inside a book (today every member can change everything).
 3. An audit trail of who changed what in the agency book.
 4. Offline entry for the daily revenue screen.
+
+## Colour system (semantic tokens)
+Every colour lives in `public/style.css` as a token, grouped by role, never as a hex in a screen.
+- Surfaces: `--bg`, `--surface`, `--raised`, `--line`. Content: `--ink`, `--mute`, `--on-brand`.
+- Roles: `--in` (money in, mint), `--out` (money out, coral), `--forecast` (predicted, amber), `--actual` (recorded, cyan), `--info` (blue), `--extra` (violet), plus lime, orange, teal, pink, indigo and sun for categories.
+- `--brand` and `--out-grad` are the two gradients (buttons, bars, active states).
+- Dark is the default; a light set is swapped in with `prefers-color-scheme: light`.
+- Charts read the same tokens (`PAL` in `main.js`): 0 money in, 1 info, 2 predicted, 3 extra, 4 money out, 9 actual. Bars fade from their colour, areas fill to nothing, doughnuts show their total in the middle, and loans show a completion ring that glows at 100%.
+
+## Promotion and cash
+Promo is paid with investor money first (loan-funded and other investors, from the first month with promo spend). Only promo above that money is charged to your cash. The setting "Extra promo money not in the ledger" adds to the investor money and is normally 0.
