@@ -7,27 +7,7 @@ const expRows = (m) =>
 	D.led.filter((r) => r.cat.startsWith(EXP) && (!m || mo(r.d) === m));
 const catName = (r) => r.cat.slice(EXP.length);
 
-// Pick a category from the note: the same note as an earlier expense, or words like fish, rickshaw, bill.
-const CAT_RULES = [
-	[
-		"Rent & utilities",
-		/rent|electric|elect|bill|\bgas\b|water|internet|wifi|utilit/i,
-	],
-	["Medical", /medic|doctor|pharmac|hospital/i],
-	[
-		"Groceries",
-		/grocer|fish|rice|vegetable|veggie|egg|meat|chicken|beef|fruit|milk|bazar|market|swapno|potato|onion/i,
-	],
-	[
-		"Restaurant & snacks",
-		/snack|\btea\b|coffee|restaurant|lunch|dinner|breakfast|biryani|juice|fuchka|cake|burger|pizza|food/i,
-	],
-	[
-		"Transport",
-		/transport|rickshaw|\bbus\b|\bcng\b|uber|pathao|fuel|petrol|taxi|train|fare/i,
-	],
-	["Shopping", /shopping|cloth|dress|shoe|skincare|cosmetic|product/i],
-];
+// Pick a category from the note: the same note as an earlier expense, or words like fish, rickshaw, bill (CAT_RULES is in calc.js).
 function suggestCat(note) {
 	const n = (note || "").trim().toLowerCase(),
 		names = ecats().map((e) => e.name);
@@ -144,6 +124,45 @@ const addCat = run(async () => {
 	toast("Category added");
 });
 
+// Entries sitting in "Living, not itemised" whose note points to a category of its own (fish -> Groceries, bill -> Rent & utilities).
+const livingStray = () =>
+	expRows()
+		.filter((r) => catName(r) === LIVING)
+		.map((r) => ({
+			r,
+			to: catFromNote(
+				r.note,
+				ecats().map((e) => e.name),
+			),
+		}))
+		.filter((x) => x.to && x.to !== LIVING);
+const livingNote = () => {
+	const n = livingStray().length;
+	return n
+		? `<div class=note>${n} entr${n > 1 ? "ies are" : "y is"} in “Living, not itemised” but ${n > 1 ? "have" : "has"} a category of its own by the note (like Groceries or Rent & utilities). <button onclick=sortLiving()>Move ${n > 1 ? "them" : "it"}</button></div>`
+		: "";
+};
+const sortLiving = run(async () => {
+	const L = livingStray();
+	if (!L.length) return;
+	if (
+		!confirm(
+			`Move ${L.length} entries out of "Living, not itemised" into the category their note points to? Amounts, dates and notes stay the same.`,
+		)
+	)
+		return;
+	for (const { r, to } of L)
+		await api("PUT", `/ws/${W.id}/led/${r.id}`, {
+			d: r.d,
+			cat: EXP + to,
+			amt: r.amt,
+			note: r.note,
+		});
+	await load();
+	render();
+	toast(L.length + " moved");
+});
+
 function expense() {
 	const cm = mo(today()),
 		ps = W.cfg.planStart || cm,
@@ -165,7 +184,7 @@ function expense() {
 	);
 	const e = editX && D.led.find((r) => r.id == editX);
 	return `<div class=stats>${tile("Spent in " + mlabel(sel), spent, "recorded expenses")}${tile("Budget for " + mlabel(sel), budget, cats.length ? "sum of category budgets due" : "set budgets below", budget > 0 ? spent / budget : null)}${tile(budget - spent >= 0 ? "Left in budget" : "Over budget", budget - spent, budget ? pct(spent / budget) + " used" : "")}${tile("Per day", days ? spent / days : 0, "average so far")}</div>
-<div class=side2><div><div class=c><b>${e ? "Edit expense" : "Add expense"}</b>${expForm("x", e)}</div>${passCard()}</div>
+${livingNote()}<div class=side2><div><div class=c><b>${e ? "Edit expense" : "Add expense"}</b>${expForm("x", e)}</div>${passCard()}</div>
 <div>
 <div class=cols><div class=c><div class=hd><b>Where it went</b><select onchange="xf.m=this.value;xf.c='';render()">${months.map((m) => `<option value=${m}${m === sel ? " selected" : ""}>${mlabel(m)}</option>`).join("")}</select></div><div class=ch><canvas id=c20></canvas></div><small>Tap a slice to filter the list.</small></div>
 <div class=c><b>Budget and spending</b><div class=ch><canvas id=c21></canvas></div><small>Tap a bar to open that month.</small></div></div>
