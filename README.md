@@ -29,16 +29,25 @@ It reads the Daily, Ledger, Baseline and Setup sheets (apps, shares, costs, loan
 
 ## Tabs
 
-- **Dashboard**: this month (predicted and actual earning and expense), the 12-month plan, BDApps, other earning, cash, spending and loans.
-- **BDApps**: Overview, Daily, Forecast, Promotion, Apps, Investments, Predicted vs actual.
-- **Other earning**: income that is not from the apps, with expected monthly amounts per source.
-- **Ledger, Loans, Plan, Agency, Settings**.
+- **Dashboard**: this month (cash in hand, investment return, earning from BDApps and other sources, expense, loan instalments, each predicted vs actual), last / this / next month, BDApps, other earning, cash and loans.
+- **Earning**: money from outside the apps, with expected monthly amounts per source.
+- **Expense**: money out, one category per entry, with a monthly budget per category.
+- **Loans**: the loan register, payments and new borrowing.
+- **BDApps**: Overview, Daily, Money, Forecast, Promotion, Apps (groups), Investments, Predicted vs actual.
+- **Plan, Agency, Settings**.
+- The **+** button adds an expense, an earning or a loan entry from any screen.
+
+Investment return (your own money coming back) is money in but not earning. Earning is your profit from the apps plus other sources.
+Promotion is paid in advance (Settings, default 1 month before it runs).
 
 ## Database (SQL)
 
-The server creates its tables on the first request, so deploying is enough. The same statements are in `sql/`:
-`001_baseline.sql` (the schema before) and `002_other_earning.sql` (table `osrc` and an index on `led`).
-To run them yourself, paste each file into the Neon SQL editor, in order.
+The server creates and fills its tables on the first request, so deploying is enough. The same steps are in `sql/`, run in order in the Neon SQL editor if you prefer:
+
+1. `001_baseline.sql`: the original schema.
+2. `002_other_earning.sql`: other-earning sources (`osrc`) and an index.
+3. `003_expense_categories.sql`: expense categories (`ecat`), moves old expense names to the new ones, clears the group tag on expenses.
+4. `004_sort_expense_categories.sql`: optional, sorts your existing expenses into the finer categories (from your Excel segments, then by words in the note) and splits the old Living budget.
 
 ## Local run
 

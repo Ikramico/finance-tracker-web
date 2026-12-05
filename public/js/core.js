@@ -36,7 +36,7 @@ const DEF = {
   rebase: 7, fmin: 0.2, fmax: 3, promoDelay: 0, // re-basing on the last N real days, factor limits, days until promo pays
   open: 0, cashFrom: '',                    // opening cash, and the date cash counting starts
   bd: 0.9,                                  // share of your total income that comes from the apps
-  planStart: '', planMonths: 13, promoBudget: 0,
+  planStart: '', planMonths: 13, promoBudget: 0, promoLead: 1, // promo is paid promoLead months before the days it runs
   cost: { living: 13500, medical: 5000, agency: 10500, dps: 5000, other: 0, tour: 15000, tourStart: 4, tourEvery: 3 },
   loans: [],
   agencyId: null, agFounder: '',            // which Agency book is linked, and who you are in it
@@ -73,22 +73,50 @@ const grpOf = (r) => (r.grp && W.cfg.groups[r.grp] ? r.grp : groupNames()[0]);
 const M = document.getElementById('M');
 
 // State
-let T = localStorage.t, WS = [], W = null, D = { daily: [], led: [], base: [], agl: [], osrc: [] };
+let T = localStorage.t, WS = [], W = null, D = { daily: [], led: [], base: [], agl: [], osrc: [], ecat: [] };
 let tab = 'dash', dd = today();
 
+// Counts requests in flight: while any is running the page shows a progress bar and a spinner (see style.css).
+let BUSY = 0;
+const busy = (n) => {
+  BUSY += n;
+  document.body.classList.toggle('busy', BUSY > 0);
+};
 const api = async (method, url, body) => {
-  const r = await fetch('/api' + url, {
-    method,
-    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + T },
-    body: body && JSON.stringify(body),
-  });
-  if (r.status === 401 && T) {
-    out();
-    throw new Error('Session expired. Please log in again.');
+  busy(1);
+  try {
+    const r = await fetch('/api' + url, {
+      method,
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + T },
+      body: body && JSON.stringify(body),
+    });
+    if (r.status === 401 && T) {
+      out();
+      throw new Error('Session expired. Please log in again.');
+    }
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.e || 'Request failed (' + r.status + ')');
+    return j;
+  } catch (e) {
+    if (e instanceof TypeError) throw new Error('Could not reach the server. Check your internet connection.');
+    throw e;
+  } finally {
+    busy(-1);
   }
-  const j = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(j.e || 'Request failed (' + r.status + ')');
-  return j;
+};
+// A small message that fades away.
+let toastT;
+const toast = (msg) => {
+  let t = $('toast');
+  if (!t) {
+    t = document.createElement('div');
+    t.id = 'toast';
+    document.body.appendChild(t);
+  }
+  t.textContent = msg;
+  t.className = 'show';
+  clearTimeout(toastT);
+  toastT = setTimeout(() => (t.className = ''), 2200);
 };
 // Wraps a handler so errors show as an alert instead of vanishing.
 const run = (fn) => async (...a) => {
@@ -159,6 +187,7 @@ const authGo = async (e) => {
 };
 
 const boot = run(async () => {
+  M.innerHTML = '<div class=splash><div class=spin></div><p>Loading your finances…</p></div>';
   WS = (await api('GET', '/ws')).map((w) => ({ ...w, cfg: normCfg(w.cfg) }));
   if (!WS.length) {
     await api('POST', '/ws', { name: 'My finances', cfg: starterCfg() });
@@ -168,11 +197,15 @@ const boot = run(async () => {
   await Promise.all([load(), loadAgency()]);
   render();
 });
+// Results of calc() and loanInfo() are kept until the data changes (or the screen is drawn again).
+let CK = {};
 const load = async () => {
+  CK = {};
   D = await api('GET', `/ws/${W.id}/data`);
   D.base = D.base || [];
   D.agl = D.agl || [];
   D.osrc = D.osrc || [];
+  D.ecat = D.ecat || [];
 };
 // Save changes to the workspace settings (merged into the current ones).
 const saveCfg = async (patch, name) => {

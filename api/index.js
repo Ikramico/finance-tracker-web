@@ -7,6 +7,25 @@ const crypto = require('crypto');
 let client;
 const Q = (text, params = []) => (client || (client = neon(process.env.DATABASE_URL))).query(text, params);
 
+// 003_expense_categories.sql: the default expense categories (with budgets from the old monthly costs) for workspaces that have none.
+const SEED_ECAT = `insert into ecat(ws, name, monthly, every_n, start_m, pos)
+select w.id, c.name,
+  case c.name
+    when 'Living, not itemised' then coalesce((w.cfg::json->'cost'->>'living')::numeric, 13500)
+    when 'Medical' then coalesce((w.cfg::json->'cost'->>'medical')::numeric, 5000)
+    when 'Business (agency, API, dues)' then coalesce((w.cfg::json->'cost'->>'agency')::numeric, 10500)
+    when 'Travel / tour' then coalesce((w.cfg::json->'cost'->>'tour')::numeric, 15000)
+    when 'Savings (DPS)' then coalesce((w.cfg::json->'cost'->>'dps')::numeric, 5000)
+    when 'Other' then coalesce((w.cfg::json->'cost'->>'other')::numeric, 0)
+    else 0 end,
+  case when c.name = 'Travel / tour' then greatest(1, coalesce((w.cfg::json->'cost'->>'tourEvery')::numeric, 3)::int) else 1 end,
+  case when c.name = 'Travel / tour' then to_char((coalesce(nullif(w.cfg::json->>'planStart', ''), to_char(now(), 'YYYY-MM')) || '-01')::date + make_interval(months => greatest(0, coalesce((w.cfg::json->'cost'->>'tourStart')::numeric, 4)::int - 1)), 'YYYY-MM') end,
+  c.pos
+from ws w cross join (values ('Rent & utilities', 1), ('Groceries', 2), ('Restaurant & snacks', 3), ('Shopping', 4), ('Transport', 5), ('Medical', 6), ('Business (agency, API, dues)', 7), ('Travel / tour', 8), ('Savings (DPS)', 9), ('Family & gifts', 10), ('Living, not itemised', 11), ('Other', 12)) as c(name, pos)
+where not exists (select 1 from ecat e where e.ws = w.id)
+returning ws`;
+const RENAME_EXPENSES = [['Expense: Living', 'Expense: Living, not itemised'], ['Expense: Agency', 'Expense: Business (agency, API, dues)'], ['Expense: Tour', 'Expense: Travel / tour'], ['Expense: DPS', 'Expense: Savings (DPS)']];
+
 let ready;
 const init = () =>
   ready ||
@@ -25,6 +44,15 @@ const init = () =>
     // 002_other_earning.sql
     await Q('create table if not exists osrc(id serial primary key, ws int not null, name text not null, monthly double precision default 0, from_m text, to_m text, unique (ws, name))');
     await Q('create index if not exists led_ws_cat_d on led(ws, cat, d)');
+    // 003_expense_categories.sql
+    await Q('create table if not exists ecat(id serial primary key, ws int not null, name text not null, monthly double precision default 0, every_n int default 1, start_m text, pos int default 0, unique (ws, name))');
+    // Workspaces that have no categories yet: move old expense names to the new ones, clear the people tag, then add the categories.
+    const fresh = (await Q('select id from ws w where not exists (select 1 from ecat e where e.ws = w.id)')).map((r) => r.id);
+    if (fresh.length) {
+      for (const [a, b] of RENAME_EXPENSES) await Q('update led set cat = $1 where cat = $2 and ws = any($3::int[])', [b, a, fresh]);
+      await Q("update led set grp = null where cat like 'Expense:%' and grp is not null and ws = any($1::int[])", [fresh]);
+      await Q(SEED_ECAT);
+    }
   })().catch((e) => {
     ready = null;
     throw e;
@@ -135,6 +163,7 @@ app.get('/api/ws', wrap(async (req, res) => {
 
 app.post('/api/ws', wrap(async (req, res) => {
   const [x] = await Q('insert into ws(uid, name, cfg) values($1, $2, $3) returning id', [req.uid, text(req.body.name, 80) || 'Workspace', JSON.stringify(req.body.cfg || {})]);
+  await Q(SEED_ECAT);
   res.json({ id: x.id });
 }));
 
@@ -145,21 +174,22 @@ app.put('/api/ws/:id', own, wrap(async (req, res) => {
 
 app.delete('/api/ws/:id', own, wrap(async (req, res) => {
   await Q('delete from agtx where src in (select id from led where ws = $1)', [req.w.id]);
-  for (const t of ['daily', 'led', 'base', 'osrc']) await Q(`delete from ${t} where ws = $1`, [req.w.id]);
+  for (const t of ['daily', 'led', 'base', 'osrc', 'ecat']) await Q(`delete from ${t} where ws = $1`, [req.w.id]);
   await Q('delete from ws where id = $1', [req.w.id]);
   res.json({ ok: 1 });
 }));
 
 app.get('/api/ws/:id/data', own, wrap(async (req, res) => {
   const id = req.w.id;
-  const [daily, led, base, agl, osrc] = await Promise.all([
+  const [daily, led, base, agl, osrc, ecat] = await Promise.all([
     Q('select d, app, rev, web, push from daily where ws = $1', [id]),
     Q('select * from led where ws = $1 order by d desc, id desc', [id]),
     Q('select d, app, rev from base where ws = $1', [id]),
     Q('select a.src, a.agency, a.type, a.cat from agtx a join led l on l.id = a.src where l.ws = $1', [id]),
     Q('select id, name, monthly, from_m, to_m from osrc where ws = $1 order by id', [id]),
+    Q('select id, name, monthly, every_n, start_m from ecat where ws = $1 order by pos, id', [id]),
   ]);
-  res.json({ daily, led, base, agl, osrc });
+  res.json({ daily, led, base, agl, osrc, ecat });
 }));
 
 // ---- daily ---------------------------------------------------------------
@@ -251,20 +281,65 @@ app.delete('/api/ws/:id/osrc/:oid', own, wrap(async (req, res) => {
   res.json({ ok: 1 });
 }));
 
+// ---- expense categories ------------------------------------------------------
+// Entries are led rows with cat = 'Expense: <name>'. Renaming a category renames its entries; removing one moves them to Other.
+app.post('/api/ws/:id/ecat', own, wrap(async (req, res) => {
+  const name = text(req.body.name, 80);
+  if (!name) return fail(res, 400, 'Category name is required');
+  const monthly = numOrNull(req.body.monthly) ?? 0, every = Math.max(1, Math.round(numOrNull(req.body.every_n) ?? 1)), start = isMonth(req.body.start_m);
+  const ws = req.w.id;
+  try {
+    if (req.body.id) {
+      if (!/^\d+$/.test(String(req.body.id))) return res.sendStatus(404);
+      const [old] = await Q('select name from ecat where id = $1 and ws = $2', [req.body.id, ws]);
+      if (!old) return res.sendStatus(404);
+      await Q('update ecat set name = $1, monthly = $2, every_n = $3, start_m = $4 where id = $5 and ws = $6', [name, monthly, every, start, req.body.id, ws]);
+      if (old.name !== name) await Q('update led set cat = $1 where ws = $2 and cat = $3', ['Expense: ' + name, ws, 'Expense: ' + old.name]);
+    } else {
+      const [last] = await Q('select coalesce(max(pos), 0) + 1 as p from ecat where ws = $1', [ws]);
+      await Q('insert into ecat(ws, name, monthly, every_n, start_m, pos) values($1, $2, $3, $4, $5, $6) on conflict(ws, name) do update set monthly = excluded.monthly, every_n = excluded.every_n, start_m = excluded.start_m', [ws, name, monthly, every, start, last.p]);
+    }
+  } catch (e) {
+    if (e.code === '23505') return fail(res, 400, 'A category with that name already exists');
+    throw e;
+  }
+  res.json({ ok: 1 });
+}));
+
+app.delete('/api/ws/:id/ecat/:cid', own, wrap(async (req, res) => {
+  if (!/^\d+$/.test(req.params.cid)) return res.sendStatus(404);
+  const ws = req.w.id, [row] = await Q('select name from ecat where id = $1 and ws = $2', [req.params.cid, ws]);
+  if (!row) return res.sendStatus(404);
+  if (row.name === 'Other') return fail(res, 400, 'Other stays: it catches everything that has no category');
+  await Q("insert into ecat(ws, name, pos) values($1, 'Other', 99) on conflict(ws, name) do nothing", [ws]);
+  await Q("update led set cat = 'Expense: Other' where ws = $1 and cat = $2", [ws, 'Expense: ' + row.name]);
+  await Q('delete from ecat where id = $1 and ws = $2', [req.params.cid, ws]);
+  res.json({ ok: 1 });
+}));
+
+// Renaming a group: the money entries that belong to it follow the new name.
+app.post('/api/ws/:id/group-rename', own, wrap(async (req, res) => {
+  const from = text(req.body.from, 100), to = text(req.body.to, 100);
+  if (!from || !to) return fail(res, 400, 'Both names are required');
+  await Q('update led set grp = $1 where ws = $2 and grp = $3', [to, req.w.id, from]);
+  res.json({ ok: 1 });
+}));
+
 // ---- bulk import / backup restore / baseline --------------------------------
-// Body: { replace, daily: [{d, app, rev, web, push}], led: [{d, cat, amt, note, party}], base: [{d, app, rev}], osrc: [{name, monthly, from_m, to_m}] }
-// osrc is only touched when it is sent (a JSON backup); an Excel import leaves your other-earning sources alone.
+// Body: { replace, daily: [{d, app, rev, web, push}], led: [{d, cat, amt, note, party}], base: [{d, app, rev}], osrc: [{name, monthly, from_m, to_m}], ecat: [{name, monthly, every_n, start_m}] }
+// osrc and ecat are only touched when sent (a JSON backup); an Excel import leaves your sources and categories alone.
 // Send big imports in chunks of about 1,500 rows, with replace:true only on the first chunk.
 const LIMIT = 5000;
 app.post('/api/ws/:id/import', own, wrap(async (req, res) => {
-  const { replace, daily = [], led = [], base = [], osrc } = req.body;
-  const hasO = Array.isArray(osrc);
-  if ([daily, led, base, ...(hasO ? [osrc] : [])].some((x) => !Array.isArray(x) || x.length > LIMIT)) return fail(res, 400, `Send at most ${LIMIT} rows per kind per request`);
+  const { replace, daily = [], led = [], base = [], osrc, ecat } = req.body;
+  const hasO = Array.isArray(osrc), hasE = Array.isArray(ecat);
+  if ([daily, led, base, ...(hasO ? [osrc] : []), ...(hasE ? [ecat] : [])].some((x) => !Array.isArray(x) || x.length > LIMIT)) return fail(res, 400, `Send at most ${LIMIT} rows per kind per request`);
   const id = req.w.id;
   if (replace) {
     await Q('delete from agtx where src in (select id from led where ws = $1)', [id]);
     for (const t of ['daily', 'led', 'base']) await Q(`delete from ${t} where ws = $1`, [id]);
     if (hasO) await Q('delete from osrc where ws = $1', [id]);
+    if (hasE) await Q('delete from ecat where ws = $1', [id]);
   }
 
   const dedupe = (rows, key) => [...new Map(rows.map((r) => [key(r), r])).values()];
@@ -301,7 +376,15 @@ app.post('/api/ws/:id/import', own, wrap(async (req, res) => {
        on conflict(ws, name) do update set monthly = excluded.monthly, from_m = excluded.from_m, to_m = excluded.to_m`,
       [id, ol.map((r) => text(r.name, 80)), ol.map((r) => numOrNull(r.monthly) ?? 0), ol.map((r) => isMonth(r.from_m)), ol.map((r) => isMonth(r.to_m))]
     );
-  res.json({ daily: dl.length, led: ll.length, base: bl.length, osrc: ol.length });
+  const el = hasE ? dedupe(ecat.filter((r) => text(r.name, 80)), (r) => text(r.name, 80)) : [];
+  if (el.length)
+    await Q(
+      `insert into ecat(ws, name, monthly, every_n, start_m, pos)
+       select $1::int, name, monthly, every_n, start_m, pos from unnest($2::text[], $3::float8[], $4::int[], $5::text[], $6::int[]) as t(name, monthly, every_n, start_m, pos)
+       on conflict(ws, name) do update set monthly = excluded.monthly, every_n = excluded.every_n, start_m = excluded.start_m, pos = excluded.pos`,
+      [id, el.map((r) => text(r.name, 80)), el.map((r) => numOrNull(r.monthly) ?? 0), el.map((r) => Math.max(1, Math.round(numOrNull(r.every_n) ?? 1))), el.map((r) => isMonth(r.start_m)), el.map((_, i) => i + 1)]
+    );
+  res.json({ daily: dl.length, led: ll.length, base: bl.length, osrc: ol.length, ecat: el.length });
 }));
 
 // ---- agency books (shared between the founders) ----------------------------

@@ -4,7 +4,9 @@
 let CH = [];
 const PAL = ['#0a6b4e', '#2c5a87', '#c98a1f', '#7b4b94', '#b83227', '#2f9aa8', '#7d9a2f', '#c24f87'];
 
-function mk(id, type, data, opt = {}) {
+// Draws a chart. Hover shows every series for that point (and the total or the difference), the legend toggles series,
+// and pick({label, index, ds}) runs when you click a bar, point or slice.
+function mk(id, type, data, opt = {}, pick) {
   const el = $(id);
   if (!el) return;
   if (data.datasets.every((x) => !x.data.some((v) => v))) {
@@ -13,16 +15,45 @@ function mk(id, type, data, opt = {}) {
   }
   Chart.defaults.color = getComputedStyle(document.body).color;
   Chart.defaults.borderColor = 'rgba(128,140,138,.18)';
-  const pie = type == 'doughnut';
+  const pie = type == 'doughnut', horiz = opt.indexAxis === 'y', stacked = !!(opt.scales && opt.scales.x && opt.scales.x.stacked);
+  const val = (x) => (horiz ? x.parsed.x : x.parsed.y);
+  data.datasets.forEach((d) => {
+    if (type == 'bar') Object.assign(d, { hoverBorderColor: 'rgba(255,255,255,.8)', hoverBorderWidth: 2 });
+    if (pie) d.hoverOffset = 12;
+  });
   const plugins = {
     legend: { position: 'bottom', labels: { boxWidth: 10, usePointStyle: true } },
-    tooltip: { callbacks: { label: (x) => ' ' + (pie ? x.label : x.dataset.label) + ': ' + f(pie ? x.parsed : x.parsed.y) } },
+    tooltip: {
+      padding: 10, boxPadding: 4, usePointStyle: true,
+      callbacks: {
+        label: (x) => {
+          if (!pie) return ' ' + x.dataset.label + ': ' + f(val(x));
+          const t = sum(x.dataset.data, (v) => v);
+          return ' ' + x.label + ': ' + f(x.parsed) + ' (' + (t ? Math.round((x.parsed / t) * 100) : 0) + '%)';
+        },
+        footer: (items) => {
+          if (pie || items.length < 2) return '';
+          const v = items.map(val), n = items.map((i) => i.dataset.label);
+          if (items.length == 2 && /^(predicted|budget)$/i.test(n[0]) && /^(actual|recorded|spent)$/i.test(n[1])) {
+            const d = v[1] - v[0];
+            return n[1] + ' vs predicted: ' + (d > 0 ? '+' : d < 0 ? '−' : '') + f(Math.abs(d));
+          }
+          return stacked ? 'Total: ' + f(sum(v, (x) => x)) : '';
+        },
+      },
+    },
     ...(opt.plugins || {}),
   };
-  CH.push(new Chart(el, { type, data, options: { responsive: true, maintainAspectRatio: false, ...opt, plugins } }));
+  const click = pick && {
+    onHover: (e, els) => (e.native.target.style.cursor = els.length ? 'pointer' : 'default'),
+    onClick: (e, els, chart) => {
+      if (els.length) pick({ label: chart.data.labels[els[0].index], index: els[0].index, ds: els[0].datasetIndex });
+    },
+  };
+  CH.push(new Chart(el, { type, data, options: { responsive: true, maintainAspectRatio: false, animation: { duration: 450 }, interaction: pie ? {} : { mode: 'index', intersect: false }, ...click, ...opt, plugins } }));
 }
 
-const CHARTS = { dash: chartsDash, bd: chartsBd, other: chartsOther, plan: chartsPlan, agency: chartsAgency };
+const CHARTS = { dash: chartsDash, bd: chartsBd, other: chartsOther, exp: chartsExpense, loans: chartsLoans, plan: chartsPlan, agency: chartsAgency };
 function charts() {
   CH.forEach((c) => c.destroy());
   CH = [];
@@ -41,18 +72,20 @@ const IC = {
   plan: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
   bd: '<rect x=6 y=2 width=12 height=20 rx=2 /><path d="M11 18h2"/>',
   other: '<path d="M3 7h15a3 3 0 0 1 3 3v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM3 7l11-4v4M16 14h3"/>',
+  exp: '<path d="M12 3v14M6 11l6 6 6-6M4 21h16"/>',
   agency: '<rect x=2 y=7 width=20 height=14 rx=2 /><path d="M16 7V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v2"/>',
   set: '<path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/>',
 };
-const TABS = [['dash', 'Dashboard', dash], ['bd', 'BDApps', bdapps], ['other', 'Other earning', other], ['led', 'Ledger', led], ['loans', 'Loans', loans], ['plan', 'Plan', plan], ['agency', 'Agency', agency], ['set', 'Settings', set]];
+const TABS = [['dash', 'Dashboard', dash], ['other', 'Earning', other], ['exp', 'Expense', expense], ['loans', 'Loans', loans], ['bd', 'BDApps', bdapps], ['plan', 'Plan', plan], ['agency', 'Agency', agency], ['set', 'Settings', set]];
 
 function render() {
+  CK = {};
   if (!T) return authView();
   if (!W) return;
   const cur = TABS.find((x) => x[0] == tab) || TABS[0];
   const nav = TABS.map(([k, v]) => `<button class="nb ${tab == k ? 'on' : ''}" onclick="go('${k}')"><svg viewBox="0 0 24 24">${IC[k]}</svg><span>${v}</span></button>`).join('');
   M.innerHTML = `<div class=app><aside class=side><div class=logo><i><svg viewBox="0 0 24 24"><path d="M4 17l6-6 4 4 6-8"/></svg></i>Finance Tracker</div>${nav}<button class="nb out" onclick=out()><svg viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/></svg><span>Log out</span></button></aside>
-<div class=main><div class=pg><div class=top><div><h1>${cur[1]}</h1><small>${new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}</small></div></div>${cur[2]()}</div></div></div>`;
+<div class=main><div class=pg><div class=top><div><h1>${cur[1]}</h1><small>${new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}</small></div></div>${cur[2]()}</div></div>${tab == 'set' ? '' : '<button class=fab onclick="openAdd()" aria-label="Add an entry" title="Add an entry">+</button>'}</div>`;
   charts();
 }
 const go = (k) => {

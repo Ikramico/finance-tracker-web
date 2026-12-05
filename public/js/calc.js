@@ -87,6 +87,9 @@ function buildForecast(noPromo) {
 // Earning per month for every group (the people and percentages behind a set of apps),
 // who gets what, investor positions, and your cash.
 function calc() {
+  return CK.calc || (CK.calc = calcRaw());
+}
+function calcRaw() {
   const c = W.cfg, me = c.me, E = forecastEngine();
   const G = {};
   for (const g of groupNames()) {
@@ -137,6 +140,9 @@ function calc() {
 const loanTotal = (L) => (+L.principal || 0) * (1 + ((+L.rate || 0) / 100) * ((+L.months || 0) / 12));
 
 function loanInfo() {
+  return CK.li || (CK.li = loanInfoRaw());
+}
+function loanInfoRaw() {
   const cm = mo(today());
   return W.cfg.loans.map((L) => {
     const key = String(L.name || '').trim().toLowerCase();
@@ -155,14 +161,34 @@ function loanInfo() {
   });
 }
 
+// ---- expense categories ------------------------------------------------------
+// Entries are ledger rows "Expense: <category>". Each category has a budget used for months without entries.
+const EXP = 'Expense: ';
+const ecats = () => D.ecat || [];
+// Is the budget of category e due in month m? Every N months, counted from its first month (or from the plan start).
+function ecatDue(e, m, ps) {
+  const n = Math.max(1, +e.every_n || 1);
+  if (e.start_m && m < e.start_m) return false;
+  return (((monthsBetween(e.start_m || ps, m) % n) + n) % n) === 0;
+}
+const ecatPred = (e, m, ps) => (ecatDue(e, m, ps) ? +e.monthly || 0 : 0);
+
 // ---- other earning and one month at a glance --------------------------------
-// Promo spend above what the investors pay for is charged to your cash. Returns the charge for a month.
+// Promo spend above what the investors pay for is charged to your cash. Promo is paid in advance: the money for
+// the days it runs in month M leaves your cash promoLead months earlier (Settings, default 1).
+//   paid(m)     = cash you pay in month m (for promo that runs promoLead months later)
+//   paid.run(m) = promo that RUNS in month m (the days you entered spend for); it was paid earlier
 function promoChargeFn() {
   const c = W.cfg, promoM = {};
   D.daily.forEach((r) => (promoM[mo(r.d)] = (promoM[mo(r.d)] || 0) + (r.web || 0) + (r.push || 0)));
   const cum = (m) => sum(Object.keys(promoM).filter((x) => x <= m), (x) => promoM[x]);
   const over = (m) => Math.max(0, cum(m) - (+c.promoBudget || 0));
-  return (m) => over(m) - over(nextM(m, -1));
+  const lead = c.promoLead == null ? 1 : Math.max(0, Math.round(+c.promoLead || 0));
+  const run = (m) => over(m) - over(nextM(m, -1));
+  const paid = (m) => run(nextM(m, lead));
+  paid.run = run;
+  paid.lead = lead;
+  return paid;
 }
 
 // Expected other earning for a month: the sources you set on the Other earning tab.
@@ -173,29 +199,37 @@ function otherPred(m, appsShare) {
   return (appsShare * (1 - W.cfg.bd)) / (W.cfg.bd || 1);
 }
 
-// Predicted and actual earning and expense for one month, all sources together.
-//   apps = your share of the app earning (investment return + profit), other = the Other earning tab.
+// One month at a glance, predicted and actual.
+//   Investment return (money back from what you invested) is money in, NOT earning.
+//   Earning = your profit from the apps (apps) + other earning (other).
 function monthView(m) {
-  const c = W.cfg, k = calc(), cs = c.cost, me = c.me, li = loanInfo(), r = k.rows.find((x) => x.m === m);
+  const c = W.cfg, k = calc(), me = c.me, li = loanInfo(), r = k.rows.find((x) => x.m === m);
   const act = (cat) => ledSum((x) => x.cat === cat && mo(x.d) === m);
-  const n = monthsBetween(c.planStart || mo(today()), m) + 1, ts = +cs.tourStart || 0, te = Math.max(1, +cs.tourEvery || 1);
-  const tourF = ts && n >= ts && (n - ts) % te === 0 ? +cs.tour || 0 : 0;
-  const lines = [['Living', +cs.living || 0], ['Medical', +cs.medical || 0], ['Agency', +cs.agency || 0], ['Tour', tourF], ['DPS', +cs.dps || 0], ['Other', +cs.other || 0]]
-    .map(([label, pred]) => ({ label, pred, act: act('Expense: ' + label) }));
-  const promo = promoChargeFn()(m);
-  const predApps = r ? r.pmE + r.fmE : 0, actApps = act('Return: ' + me) + act('Profit share: ' + me);
-  const predOther = otherPred(m, predApps), actOther = act('Other income');
+  const ps = c.planStart || mo(today()), known = new Set(ecats().map((e) => e.name));
+  const lines = ecats().map((e) => ({ label: e.name, pred: ecatPred(e, m, ps), act: act(EXP + e.name) }));
+  const stray = ledSum((x) => x.cat.startsWith(EXP) && !known.has(x.cat.slice(EXP.length)) && mo(x.d) === m);
+  if (stray) lines.push({ label: 'No category', pred: 0, act: stray });
+  const pc = promoChargeFn(), promo = pc(m), promoRun = pc.run(m);
+  const predRet = r ? r.pmE : 0, predApps = r ? r.fmE : 0, actRet = act('Return: ' + me), actApps = act('Profit share: ' + me);
+  const predOther = otherPred(m, predRet + predApps), actOther = act('Other income');
   const predLoans = sum(li, (x) => (x.first <= m && m <= x.end ? x.total / Math.max(1, +x.L.months || 1) : 0)), actLoans = act('Loan repayment');
   const predExp = sum(lines, (l) => l.pred) + promo, actExp = sum(lines, (l) => l.act) + promo;
-  return { m, lines, promo, predApps, actApps, predOther, actOther, predEarn: predApps + predOther, actEarn: actApps + actOther, predExp, actExp, predLoans, actLoans, platform: r ? r.earn : 0 };
+  const actNl = act('New loan'), actOwn = act('Invest: ' + me);
+  const predEarn = predApps + predOther, actEarn = actApps + actOther;
+  const predIn = predRet + predEarn, actIn = actRet + actEarn + actNl;
+  return {
+    m, lines, promo, promoRun, promoLead: pc.lead, predRet, actRet, predApps, actApps, predOther, actOther, predEarn, actEarn,
+    predIn, actIn, actNl, actOwn, predExp, actExp, predLoans, actLoans,
+    predLeft: predIn - predExp - predLoans, actLeft: actIn - actExp - actLoans - actOwn, platform: r ? r.earn : 0,
+  };
 }
 
 // ---- monthly plan ------------------------------------------------------------
 // Money in and out for each plan month. Actual ledger numbers are used where they exist,
 // otherwise the forecast. Answers: can the cash cover the loans?
 function planCalc() {
-  const c = W.cfg, k = calc(), li = loanInfo(), cm = mo(today()), me = c.me, cs = c.cost;
-  const start = c.planStart || cm, N = Math.max(1, +c.planMonths || 13);
+  const c = W.cfg, k = calc(), li = loanInfo(), cm = mo(today()), me = c.me;
+  const start = c.planStart || cm, N = Math.max(1, +c.planMonths || 13), known = new Set(ecats().map((e) => e.name));
   const promoCh = promoChargeFn();
   const months = [];
   let run = +c.open || 0, low = Infinity, firstNeg = null;
@@ -213,25 +247,22 @@ function planCalc() {
     const oiA = act('Other income'), oi = oiA > 0 ? oiA : otherPred(m, pool + prof);
     const nl = act('New loan'), moneyIn = pool + prof + oi + nl;
     const line = (cat, fc) => (m < cm ? act(cat) : has(cat) ? act(cat) : fc);
-    const n = i + 1, ts = +cs.tourStart || 0, te = Math.max(1, +cs.tourEvery || 1);
-    const tourF = ts && n >= ts && (n - ts) % te === 0 ? +cs.tour || 0 : 0;
-    const exp = {
-      'Living': line('Expense: Living', +cs.living || 0),
-      'Medical': line('Expense: Medical', +cs.medical || 0),
-      'Agency': line('Expense: Agency', +cs.agency || 0),
-      'Tour': line('Expense: Tour', tourF),
-      'DPS': line('Expense: DPS', +cs.dps || 0),
-      'Other': line('Expense: Other', +cs.other || 0),
-    };
+    // One line per expense category: what you recorded, otherwise its budget when it is due.
+    const exp = {};
+    for (const e of ecats()) exp[e.name] = line(EXP + e.name, ecatPred(e, m, start));
+    const stray = ledSum((x) => x.cat.startsWith(EXP) && !known.has(x.cat.slice(EXP.length)) && mo(x.d) === m);
+    if (stray) exp['No category'] = stray;
     const promoCharge = promoCh(m);
     const expTotal = sum(Object.values(exp), (x) => x) + promoCharge;
-    const loans = m <= cm ? act('Loan repayment') : sum(li, (x) => x.sch[m] || 0);
+    const mv = monthView(m);
+    // This month: what you paid so far, or the instalment still due if that is more (cash cannot go below zero).
+    const loans = m < cm ? act('Loan repayment') : m === cm ? Math.max(act('Loan repayment'), mv.predLoans) : sum(li, (x) => x.sch[m] || 0);
     const own = act('Invest: ' + me);
     const moneyOut = expTotal + loans + own, left = moneyIn - moneyOut;
     run += left;
     if (run < low) low = run;
     if (run < 0 && !firstNeg) firstNeg = m;
-    months.push({ m, pool, prof, oi, nl, moneyIn, exp, promoCharge, expTotal, loans, own, moneyOut, left, run });
+    months.push({ m, pool, prof, oi, nl, moneyIn, exp, promoCharge, expTotal, loans, own, moneyOut, left, run, mv });
   }
   const last = months[months.length - 1].m;
   const verdict = firstNeg

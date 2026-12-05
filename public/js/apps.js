@@ -23,6 +23,9 @@ ${I('asr', 'Platform share of app revenue, %', '', 'number', '37.85')}${I('alg',
     return `<tr><td>${esc(a)}<td><select onchange="setAppGroup(${i},this.value)">${gn.map((x) => `<option${x == g ? ' selected' : ''}>${esc(x)}</option>`).join('')}</select><td>${pctOf(g, c.me)}<td>${others(g)}<td style=text-align:right><button class=d onclick="delApp(${i})">Remove</button></tr>`;
   }).join('') || '<tr><td colspan=5>No apps yet. Add one on the left.</tr>'}</table>
 <small>Apps in the same group share the same people and percentages. Removing an app keeps its history.</small></div>
+<div class=c><div class=hd><b>Groups</b></div><p><small>A group is the people and percentages behind one or more apps (for example BDApps, or Main). Add a group here, then pick it when you add an app. You can rename a group on its card below.</small></p>
+<div class=form>${I('ng_n', 'Group name', '', 'text', 'e.g. BDApps')}${I('ng_s', 'Platform share of app revenue, %', '', 'number', '37.85')}${I('ng_l', 'Payout lag, months', '', 'number', '1')}${I('ng_p', 'Investment-return pool, % of earning', '', 'number', '70 if there are investors')}${I('ng_i', 'Investors (comma separated)', '', 'text', 'A, Other investor')}${I('ng_r', 'Profit partners, name:percent', '', 'text', 'A:50, Other investor:50')}</div>
+<button onclick=addGroup()>Add group</button></div>
 ${gn.map((g, i) => groupCard(g, i, k)).join('')}</div></div>`;
 }
 
@@ -30,7 +33,7 @@ function groupCard(g, i, k) {
   const gc = W.cfg.groups[g], list = W.cfg.apps.filter((a) => W.cfg.appGroup[a] === g), t = k.G[g];
   const I = (id, label, v, type = 'number') => `<label>${label}<input id=${id}${i} type=${type} step=any value="${esc(v)}"></label>`;
   return `<div class=c><div class=hd><b>People and percentages: ${esc(g)}</b><small>${list.map(esc).join(', ') || 'no apps'}</small></div>
-<div class=form>${I('gs', 'Platform share of app revenue, %', +(gc.share * 100).toFixed(4))}${I('gl', 'Payout lag, months', gc.lag)}${I('gp', 'Investment-return pool, % of earning', +(gc.pool * 100).toFixed(4))}
+<div class=form>${I('gn', 'Group name', g, 'text')}${I('gs', 'Platform share of app revenue, %', +(gc.share * 100).toFixed(4))}${I('gl', 'Payout lag, months', gc.lag)}${I('gp', 'Investment-return pool, % of earning', +(gc.pool * 100).toFixed(4))}
 ${I('gi', 'Investors (comma separated)', gc.investors.join(', '), 'text')}${I('gr', 'Profit partners, name:percent', gc.partners.map((p) => p.join(':')).join(', '), 'text')}</div>
 <small>Still to recover: ${f(t.tot)}. The pool pays investors back first, in proportion to what each still has to recover; the rest is split by the profit percentages.</small><br>
 <button onclick="saveGroup(${i})">Save</button> ${list.length ? '' : `<button class=g onclick="delGroup(${i})">Delete group</button>`}</div>`;
@@ -89,12 +92,33 @@ const addApp = run(async () => {
 
 const saveGroup = run(async (i) => {
   const g = groupNames()[i], v = (id) => $(id + i).value, L = (s) => s.split(',').map((x) => x.trim()).filter(Boolean);
-  const groups = { ...W.cfg.groups, [g]: {
+  const name = v('gn').trim() || g;
+  if (name !== g && W.cfg.groups[name]) throw new Error('A group with that name already exists.');
+  const val = {
     share: (+v('gs') || 0) / 100, lag: +v('gl') || 0, pool: (+v('gp') || 0) / 100, investors: L(v('gi')),
     partners: L(v('gr')).map((x) => { const [a, p] = x.split(':'); return [a.trim(), +p || 0]; }),
-  } };
-  await saveCfg({ groups });
+  };
+  // Keep the order of the groups; the first one is the default.
+  const groups = Object.fromEntries(Object.entries(W.cfg.groups).map(([k, x]) => (k === g ? [name, val] : [k, x])));
+  const appGroup = Object.fromEntries(Object.entries(W.cfg.appGroup).map(([a, x]) => [a, x === g ? name : x]));
+  if (name !== g) await api('POST', `/ws/${W.id}/group-rename`, { from: g, to: name }); // money entries follow the new name
+  await saveCfg({ groups, appGroup });
+  if (name !== g) await load();
   render();
+  toast('Saved');
+});
+const addGroup = run(async () => {
+  const name = $('ng_n').value.trim(), L = (s) => s.split(',').map((x) => x.trim()).filter(Boolean);
+  if (!name) throw new Error('Give the group a name.');
+  if (W.cfg.groups[name]) throw new Error('A group with that name already exists.');
+  const sr = parseFloat($('ng_s').value), lg = parseFloat($('ng_l').value), pl = parseFloat($('ng_p').value);
+  const investors = L($('ng_i').value), partners = L($('ng_r').value).map((x) => { const [a, p] = x.split(':'); return [a.trim(), +p || 0]; });
+  if (!partners.length) partners.push([W.cfg.me, 100]);
+  await saveCfg({ groups: { ...W.cfg.groups, [name]: {
+    share: Number.isFinite(sr) ? sr / 100 : GDEF.share, lag: Number.isFinite(lg) ? lg : GDEF.lag,
+    pool: Number.isFinite(pl) ? pl / 100 : investors.length ? 0.7 : 0, investors, partners } } });
+  render();
+  toast('Group added');
 });
 const delGroup = run(async (i) => {
   const g = groupNames()[i];

@@ -156,3 +156,51 @@ td button{height:30px;padding:0 10px}
 .sh h2{font-size:20px;letter-spacing:-.01em;margin:0}
 .sh small{display:block;margin-top:2px}
 .stats .n{overflow-wrap:anywhere}
+
+/* ---------- loading: a bar at the top, and a spinner when a request takes more than a moment ---------- */
+#ld{position:fixed;inset:0;display:none;place-items:center;background:rgba(8,14,11,.3);z-index:200}
+body.busy #ld{display:grid;animation:ldin .2s .35s both}
+@keyframes ldin{from{opacity:0}to{opacity:1}}
+.spin{width:42px;height:42px;border-radius:50%;border:4px solid var(--line);border-top-color:var(--g);animation:sp .8s linear infinite}
+@keyframes sp{to{transform:rotate(360deg)}}
+body.busy::before{content:"";position:fixed;left:0;top:0;height:3px;width:35%;background:var(--g);z-index:201;animation:lb 1s ease-in-out infinite}
+@keyframes lb{from{left:-35%}to{left:100%}}
+body.busy{cursor:progress}
+.splash{display:grid;place-items:center;align-content:center;gap:14px;min-height:100vh;color:var(--mute)}
+#toast{position:fixed;left:50%;bottom:92px;transform:translate(-50%,20px);background:var(--ink);color:var(--paper);padding:10px 16px;border-radius:999px;font-size:14px;opacity:0;pointer-events:none;transition:.25s;z-index:210}
+#toast.show{opacity:1;transform:translate(-50%,0)}
+
+/* ---------- quick add ---------- */
+.fab{position:fixed;right:22px;bottom:22px;width:58px;height:58px;border-radius:50%;border:0;background:var(--g);color:#fff;font:300 34px/1 var(--f);box-shadow:0 8px 24px rgba(0,0,0,.28);cursor:pointer;z-index:50;display:grid;place-items:center;padding:0}
+.fab:hover{transform:scale(1.06)}
+.sheetbg{position:fixed;inset:0;background:rgba(8,14,11,.55);z-index:150;display:flex;align-items:flex-end;justify-content:center}
+.sheetc{background:var(--panel);width:min(560px,100%);max-height:92vh;overflow:auto;border-radius:18px 18px 0 0;padding:18px 18px 28px;border:1px solid var(--line)}
+@media(min-width:700px){.sheetbg{align-items:center}.sheetc{border-radius:18px}}
+.sheetc .hd{margin-bottom:10px}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0 10px}
+.chip{border:1px solid var(--line);background:var(--panel);color:var(--ink);border-radius:999px;padding:6px 12px;font:inherit;font-size:13px;cursor:pointer}
+.chip:hover{border-color:var(--g)}
+.chip.on{background:var(--g);border-color:var(--g);color:#fff}
+.big{font-size:22px;font-weight:650}
+
+/* ---------- entry lists ---------- */
+.lr{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:6px 12px;align-items:center;padding:10px 2px;border-top:1px solid var(--line2)}
+.lr:first-of-type{border-top:0}
+.lr .lt{min-width:0}.lr .lt b{font-weight:600}
+.lr .lt small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lr .la{font-weight:600;text-align:right}
+.pill{display:inline-block;background:var(--g2);color:var(--g);border-radius:999px;padding:1px 9px;font-size:12px;margin-right:6px}
+.bgt input{width:100%}
+.bgt{display:grid;grid-template-columns:minmax(120px,1.6fr) 1fr 70px auto;gap:8px;align-items:center;margin:6px 0}
+@media(max-width:640px){.bgt{grid-template-columns:1fr 1fr}}
+.tabs2{display:flex;gap:6px;margin-bottom:14px}
+.tabs2 button{flex:1;padding:9px;border:1px solid var(--line);background:var(--panel);color:var(--ink);border-radius:10px;font:inherit;cursor:pointer}
+.tabs2 button.on{background:var(--g);border-color:var(--g);color:#fff;font-weight:600}
+canvas{cursor:default}
+
+/* ---------- predicted | actual tables, the running month stands out ---------- */
+.plan.pa th.sub{font-weight:500;font-size:12px;color:var(--mute)}
+.plan.pa .cur{background:rgba(65,193,150,.14)}
+.plan.pa tr.mut td{color:var(--mute);font-style:italic}
+.plan.pa td small,.plan.pa th small{color:var(--mute);font-weight:400}
+.bar i.bad{background:var(--r)}
