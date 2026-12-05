@@ -11,25 +11,8 @@ const rgba = (hex, a) => {
   return `rgba(${parseInt(n.slice(0, 2), 16)},${parseInt(n.slice(2, 4), 16)},${parseInt(n.slice(4, 6), 16)},${a})`;
 };
 const isHex = (v) => typeof v === 'string' && /^#[0-9a-f]{3,6}$/i.test(v);
-// A bar fades from its colour to a softer tint across the chart (Chart.js resolves this before a bar has its final
-// size, so the gradient is measured on the chart area, not on the bar). For per-bar colours, pass the array.
-const barFill = (col) => (c) => {
-  const { ctx, chartArea } = c.chart, hex = Array.isArray(col) ? col[c.dataIndex] : col;
-  if (!chartArea || !isHex(hex)) return hex;
-  const h = c.chart.options.indexAxis === 'y', g = h ? ctx.createLinearGradient(chartArea.left, 0, chartArea.right, 0) : ctx.createLinearGradient(0, chartArea.top, 0, chartArea.bottom);
-  g.addColorStop(h ? 1 : 0, hex);
-  g.addColorStop(h ? 0 : 1, rgba(hex, 0.62));
-  return g;
-};
-// A line's area fills from its colour down to nothing.
-const areaFill = (hex) => (c) => {
-  const { ctx, chartArea } = c.chart;
-  if (!chartArea) return rgba(hex, 0.2);
-  const g = ctx.createLinearGradient(0, chartArea.top, 0, chartArea.bottom);
-  g.addColorStop(0, rgba(hex, 0.38));
-  g.addColorStop(1, rgba(hex, 0));
-  return g;
-};
+// A line area is a flat tint of its colour; bars are solid.
+const areaFill = (hex) => rgba(hex, 0.18);
 // The total (of the slices still shown) in the middle of a doughnut.
 const centerPlugin = {
   id: 'center',
@@ -76,9 +59,7 @@ function mk(id, type, data, opt = {}, pick) {
   const val = (x) => (horiz ? x.parsed.x : x.parsed.y);
   data.datasets.forEach((d) => {
     if (type == 'bar') {
-      const col = d.backgroundColor;
-      if (Array.isArray(col) ? col.every(isHex) : isHex(col)) d.backgroundColor = barFill(col);
-      Object.assign(d, { borderRadius: 8, borderSkipped: false, minBarLength: 5, maxBarThickness: 48, hoverBorderColor: cssv('--ink'), hoverBorderWidth: 2 });
+            Object.assign(d, { borderRadius: 8, borderSkipped: false, minBarLength: 5, maxBarThickness: 48, hoverBorderColor: cssv('--ink'), hoverBorderWidth: 2 });
     }
     if (type == 'line') {
       const col = d.borderColor;

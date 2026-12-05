@@ -5,11 +5,11 @@
    Each role is a solid colour; soft fills are mixed from it with color-mix. Charts read the same tokens (see main.js). */
 :root{
   --bg:#0b120e;--surface:#121c16;--raised:#18261f;--line:#25372d;--line2:#1b2a22;
-  --ink:#e8f3ed;--mute:#8fa59a;--on-brand:#04201a;
-  --in:#2ee6a6;--out:#ff6b8b;--forecast:#ffc247;--actual:#4cd4ff;--info:#6aa6ff;--extra:#b392ff;
-  --lime:#c6f24e;--orange:#ff9f4a;--teal:#38d3f0;--pink:#f472b6;--indigo:#8b93ff;--sun:#ffe066;
-  --brand:linear-gradient(135deg,#2ee6a6 0%,#38d3f0 100%);
-  --out-grad:linear-gradient(135deg,#ff6b8b 0%,#ff9f4a 100%);
+  --ink:#e8f3ed;--mute:#8fa59a;--on-brand:#ffffff;
+  --in:#1fa971;--out:#d6479b;--forecast:#e0a21b;--actual:#1d9bd1;--info:#3d73e0;--extra:#8458e6;
+  --lime:#7fae1b;--orange:#e07a1f;--teal:#16a3a3;--pink:#b83fb8;--indigo:#5b5fd6;--sun:#c9a400;
+  --brand:#1fa971;
+  --out-grad:#d6479b;
   --shadow:0 10px 30px rgba(0,0,0,.35);
   /* legacy names, so every older rule and inline style keeps working */
   --paper:var(--bg);--panel:var(--surface);--g:var(--in);--r:var(--out);--a:var(--forecast);--b:var(--info);
@@ -19,15 +19,15 @@
 @media(prefers-color-scheme:light){:root{
   --bg:#eef4f0;--surface:#fff;--raised:#f4f9f6;--line:#d3e0d9;--line2:#e5eee9;
   --ink:#10211a;--mute:#566b61;--on-brand:#fff;
-  --in:#079669;--out:#e0446a;--forecast:#c98600;--actual:#0b8fc2;--info:#2f6fe0;--extra:#7c55e0;
-  --lime:#6fa012;--orange:#d9701a;--teal:#0a93ad;--pink:#d6429a;--indigo:#5058e6;--sun:#b99400;
-  --brand:linear-gradient(135deg,#079669 0%,#0a93ad 100%);
-  --out-grad:linear-gradient(135deg,#e0446a 0%,#d9701a 100%);
+  --in:#0b8a5c;--out:#b8317a;--forecast:#b98200;--actual:#0b7fb0;--info:#2f5fcf;--extra:#6a43d0;
+  --lime:#5f8a10;--orange:#c4640f;--teal:#0a8585;--pink:#9a2f9a;--indigo:#4348c0;--sun:#a08400;
+  --brand:#0b8a5c;
+  --out-grad:#b8317a;
   --shadow:0 8px 24px rgba(16,33,26,.1);
 }}
 *{box-sizing:border-box}
 html{-webkit-text-size-adjust:100%}
-body{margin:0;background:radial-gradient(1100px 520px at 85% -8%,color-mix(in srgb,var(--teal) 10%,transparent),transparent 60%),radial-gradient(900px 480px at -5% 0%,color-mix(in srgb,var(--in) 9%,transparent),transparent 55%),var(--bg);background-attachment:fixed;color:var(--ink);font:15px/1.45 var(--f);font-variant-numeric:tabular-nums}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 var(--f);font-variant-numeric:tabular-nums}
 h1{font-size:26px;line-height:1.15;font-weight:650;letter-spacing:-.015em;margin:0}
 h2{font-size:18px;font-weight:650;margin:0 0 4px}
 h3{font-size:16px;margin:0 0 6px}
@@ -39,15 +39,15 @@ p{margin:6px 0}
 
 /* ---------- shell ---------- */
 .app{display:grid;grid-template-columns:230px minmax(0,1fr);min-height:100vh}
-.side{position:sticky;top:0;height:100vh;background:color-mix(in srgb,var(--surface) 92%,transparent);backdrop-filter:blur(10px);border-right:1px solid var(--line);padding:18px 12px;display:flex;flex-direction:column;gap:2px;overflow-y:auto}
+.side{position:sticky;top:0;height:100vh;background:var(--surface);border-right:1px solid var(--line);padding:18px 12px;display:flex;flex-direction:column;gap:2px;overflow-y:auto}
 .logo{display:flex;align-items:center;gap:10px;font-weight:650;font-size:16px;padding:4px 10px 18px}
 .logo i{width:30px;height:30px;border-radius:9px;background:var(--brand);display:grid;place-items:center;box-shadow:0 4px 14px color-mix(in srgb,var(--in) 45%,transparent)}
 .logo svg{width:16px;height:16px;stroke:var(--on-brand);fill:none;stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round}
 .nb{box-shadow:none;height:auto;transform:none;display:flex;align-items:center;gap:11px;width:100%;border:0;background:none;color:var(--ink);font:inherit;padding:9px 10px;border-radius:8px;cursor:pointer;text-align:left}
 .nb svg{width:18px;height:18px;flex:none;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;opacity:.75}
 .nb:hover{background:var(--raised);filter:none;transform:none}
-.nb.on{background:linear-gradient(90deg,color-mix(in srgb,var(--in) 22%,transparent),color-mix(in srgb,var(--teal) 6%,transparent));color:var(--in);font-weight:600;box-shadow:inset 3px 0 0 var(--in)}
-.nb.on svg{opacity:1;filter:drop-shadow(0 0 6px color-mix(in srgb,var(--in) 60%,transparent))}
+.nb.on{background:var(--g2);color:var(--in);font-weight:600;box-shadow:inset 3px 0 0 var(--in)}
+.nb.on svg{opacity:1;none}
 .nb.out{margin-top:auto;color:var(--mute)}
 .main{min-width:0}
 .pg{padding:26px clamp(16px,3vw,44px) 90px;max-width:1800px;margin:0 auto}
@@ -55,7 +55,7 @@ p{margin:6px 0}
 .top small{display:block;margin-top:4px}
 
 /* ---------- panels, grids ---------- */
-.c{background:linear-gradient(180deg,color-mix(in srgb,var(--raised) 55%,var(--surface)),var(--surface) 42%);border:1px solid var(--line);border-radius:var(--rad);padding:18px 20px;margin-bottom:16px;min-width:0;box-shadow:var(--shadow)}
+.c{background:var(--surface);border:1px solid var(--line);border-radius:var(--rad);padding:18px 20px;margin-bottom:16px;min-width:0;box-shadow:var(--shadow)}
 .c>b:first-child,.hd>b{font-size:15px}
 .hd{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:12px;flex-wrap:wrap}
 .hd>span{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
@@ -85,14 +85,14 @@ p{margin:6px 0}
 @media(max-width:1100px){.split,.side2{grid-template-columns:minmax(0,1fr)}}
 
 /* ---------- hero: can the cash cover the month? ---------- */
-.hero{background:linear-gradient(120deg,color-mix(in srgb,var(--in) 16%,var(--surface)),var(--surface) 70%);border:1px solid color-mix(in srgb,var(--in) 35%,var(--line));border-left:5px solid var(--in);border-radius:var(--rad);padding:20px 22px;margin-bottom:16px;box-shadow:var(--shadow)}
-.hero.bad{background:linear-gradient(120deg,color-mix(in srgb,var(--out) 16%,var(--surface)),var(--surface) 70%);border-color:color-mix(in srgb,var(--out) 35%,var(--line));border-left-color:var(--out)}
+.hero{background:var(--surface);border:1px solid var(--line);border-left:5px solid var(--in);border-radius:var(--rad);padding:20px 22px;margin-bottom:16px;box-shadow:var(--shadow)}
+.hero.bad{border-color:var(--line);border-left-color:var(--out)}
 .hero h2{font-size:21px;letter-spacing:-.01em;margin:0 0 2px;color:var(--g)}
 .hero.bad h2{color:var(--r)}
 .rw{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(76px,1fr);gap:4px;margin-top:14px;overflow-x:auto;padding-bottom:2px}
-.rc{border-radius:8px;padding:7px 9px;background:color-mix(in srgb,var(--in) 18%,var(--surface));color:var(--in);min-width:0;border:1px solid color-mix(in srgb,var(--in) 30%,transparent);transition:transform .15s}
+.rc{border-radius:8px;padding:7px 9px;background:color-mix(in srgb,var(--in) 22%,var(--surface));color:#c9f5e2;min-width:0;border:1px solid color-mix(in srgb,var(--in) 30%,transparent);transition:transform .15s}
 .rc:hover{transform:translateY(-2px)}
-.rc.neg{background:color-mix(in srgb,var(--out) 18%,var(--surface));color:var(--out);border-color:color-mix(in srgb,var(--out) 32%,transparent)}
+.rc.neg{background:color-mix(in srgb,var(--out) 24%,var(--surface));color:#fbd0e6;border-color:color-mix(in srgb,var(--out) 32%,transparent)}
 .rc.low{outline:2px solid currentColor;outline-offset:-2px}
 .rc small{display:block;color:inherit;opacity:.8}
 .rc b{font-size:14px;font-weight:650}
@@ -136,7 +136,7 @@ td button{height:30px;padding:0 10px}
 .pills button{height:34px;background:transparent;color:var(--ink);border:1px solid var(--line);font-weight:500;border-radius:999px;box-shadow:none}
 .pills button.on{background:var(--brand);border-color:transparent;color:var(--on-brand)}
 .bar{height:9px;border-radius:5px;background:var(--line2);overflow:hidden;margin-bottom:2px}
-.bar i{display:block;height:100%;background:var(--brand);border-radius:5px;box-shadow:0 0 10px color-mix(in srgb,var(--in) 55%,transparent);animation:grow .8s cubic-bezier(.2,.8,.2,1) both;transform-origin:left}
+.bar i{display:block;height:100%;background:var(--brand);border-radius:5px;animation:grow .8s cubic-bezier(.2,.8,.2,1) both;transform-origin:left}
 @keyframes grow{from{transform:scaleX(0)}to{transform:scaleX(1)}}
 .tag{display:inline-block;font-size:11.5px;padding:1px 8px;border-radius:999px;background:var(--a2);color:var(--forecast);font-weight:600}
 .note{border-left:3px solid var(--forecast);background:var(--a2);padding:10px 14px;border-radius:0 8px 8px 0;margin:10px 0}
@@ -144,7 +144,7 @@ td button{height:30px;padding:0 10px}
 
 /* ---------- sign in ---------- */
 .auth{min-height:100vh;display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr)}
-.brand{background:radial-gradient(520px 380px at 20% 15%,rgba(46,230,166,.30),transparent 70%),radial-gradient(520px 420px at 90% 90%,rgba(76,212,255,.22),transparent 70%),#07231b;color:#eaf4ef;padding:clamp(28px,5vw,64px);display:flex;flex-direction:column;justify-content:center;gap:28px}
+.brand{background:#0d2a21;color:#eaf4ef;padding:clamp(28px,5vw,64px);display:flex;flex-direction:column;justify-content:center;gap:28px}
 .brand .logo{padding:0;color:#fff}
 .brand .logo svg{stroke:var(--on-brand)}
 .brand h2{font-size:clamp(26px,3.2vw,40px);line-height:1.1;letter-spacing:-.02em;font-weight:650;color:#fff;max-width:16ch}
@@ -232,7 +232,7 @@ canvas{cursor:default}
 .plan.pa td small,.plan.pa th small{color:var(--mute);font-weight:400}
 
 
-.bar i.bad{background:var(--out-grad);box-shadow:0 0 10px color-mix(in srgb,var(--out) 55%,transparent)}
+.bar i.bad{background:var(--out-grad);box-shadow:none}
 
 /* ---------- completion rings (loans, budgets): a full ring glows ---------- */
 .ring{--p:0;--c:var(--in);position:relative;display:inline-grid;place-items:center;width:44px;height:44px;border-radius:50%;background:conic-gradient(var(--c) calc(var(--p)*1%),var(--line2) 0);vertical-align:middle;animation:spinin .9s cubic-bezier(.2,.8,.2,1) both}
