@@ -165,6 +165,20 @@ function loanInfoRaw() {
 // Entries are ledger rows "Expense: <category>". Each category has a budget used for months without entries.
 const EXP = 'Expense: ';
 const ecats = () => D.ecat || [];
+// "Living, not itemised" is the mother of these categories. Its total is its own entries plus theirs; the money-out totals
+// still add each entry once, so nothing is counted twice.
+const LIVING = 'Living, not itemised';
+const LIVING_SUBS = ['Rent & utilities', 'Groceries', 'Restaurant & snacks', 'Transport'];
+const inLiving = (name) => name === LIVING || LIVING_SUBS.includes(name);
+// Chart helpers. Living's lines sit together (its own not-itemised part last) and share one deep violet family;
+// every other category takes the next palette colour, skipping violet.
+const LIVING_TONES = ['#4c35a8', '#6a4bd1', '#7f5be0', '#9570ea', '#a98af0'];
+const groupLiving = (ent) => [...ent.filter((e) => !inLiving(e[0])), ...ent.filter((e) => inLiving(e[0]) && e[0] !== LIVING), ...ent.filter((e) => e[0] === LIVING)];
+const catColors = (names) => {
+  const rest = PAL.filter((_, i) => i !== 3), fam = [...LIVING_SUBS, LIVING];
+  let k = 0;
+  return names.map((n) => (inLiving(n) ? LIVING_TONES[fam.indexOf(n)] : rest[k++ % rest.length]));
+};
 // Is the budget of category e due in month m? Every N months, counted from its first month (or from the plan start).
 function ecatDue(e, m, ps) {
   const n = Math.max(1, +e.every_n || 1);
@@ -221,6 +235,7 @@ function monthView(m) {
   const lines = ecats().map((e) => ({ label: e.name, pred: ecatPred(e, m, ps), act: act(EXP + e.name) }));
   const stray = ledSum((x) => x.cat.startsWith(EXP) && !known.has(x.cat.slice(EXP.length)) && mo(x.d) === m);
   if (stray) lines.push({ label: 'No category', pred: 0, act: stray });
+  const lg = lines.filter((l) => inLiving(l.label)), living = { pred: sum(lg, (l) => l.pred), act: sum(lg, (l) => l.act) };
   const pc = promoChargeFn(), promo = pc(m), promoRun = pc.run(m);
   const predRet = r ? r.pmE : 0, predApps = r ? r.fmE : 0, actRet = act('Return: ' + me), actApps = act('Profit share: ' + me);
   const predOther = otherPred(m, predRet + predApps), actOther = act('Other income');
@@ -230,7 +245,7 @@ function monthView(m) {
   const predEarn = predApps + predOther, actEarn = actApps + actOther;
   const predIn = predRet + predEarn, actIn = actRet + actEarn + actNl;
   return {
-    m, lines, promo, promoRun, promoLead: pc.lead, predRet, actRet, predApps, actApps, predOther, actOther, predEarn, actEarn,
+    m, lines, living, promo, promoRun, promoLead: pc.lead, predRet, actRet, predApps, actApps, predOther, actOther, predEarn, actEarn,
     predIn, actIn, actNl, actOwn, predExp, actExp, predLoans, actLoans,
     predLeft: predIn - predExp - predLoans, actLeft: actIn - actExp - actLoans - actOwn, platform: r ? r.earn : 0,
   };
