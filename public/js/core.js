@@ -24,6 +24,34 @@ const monthDays = (m) => {
   return new Date(Date.UTC(y, x, 0)).getUTCDate();
 };
 const sum = (arr, fn) => arr.reduce((s, x) => s + fn(x), 0);
+
+// ---- pages for long lists: 30 rows a page, or 50, 100, all -------------------------------------------------
+const PG = {};
+function pager(key, rows) {
+  const s = PG[key] || (PG[key] = { page: 1, size: 30, n: -1 }), n = rows.length;
+  if (s.n !== n) s.page = 1; // a new filter or a new entry starts at page 1
+  s.n = n;
+  const size = s.size || n || 1, pages = Math.max(1, Math.ceil(n / size));
+  s.page = Math.min(Math.max(1, s.page), pages);
+  const from = (s.page - 1) * size, to = Math.min(n, from + size);
+  s.bar = n <= 30 ? '' : `<div class=pg><small>${from + 1}–${to} of ${n}</small><span class=pgb><button class=g ${s.page <= 1 ? 'disabled' : ''} onclick="pgGo('${key}',${s.page - 1})">‹ Previous</button><b>Page ${s.page} of ${pages}</b><button class=g ${s.page >= pages ? 'disabled' : ''} onclick="pgGo('${key}',${s.page + 1})">Next ›</button></span><label>Per page <select onchange="pgSize('${key}',this.value)">${[30, 50, 100, 0].map((v) => `<option value=${v}${s.size === v ? ' selected' : ''}>${v || 'All'}</option>`).join('')}</select></label></div>`;
+  return { rows: rows.slice(from, from + size), bar: s.bar };
+}
+const pgGo = (k, p) => {
+  PG[k].page = p;
+  render();
+};
+const pgSize = (k, v) => {
+  PG[k].size = +v;
+  PG[k].page = 1;
+  render();
+};
+// A list of rows with its page bar above and below. For table rows use pagedRows and put PG[key].bar after the table.
+const paged = (key, rows, fn, empty = '') => {
+  const p = pager(key, rows);
+  return p.rows.length ? p.bar + p.rows.map(fn).join('') + p.bar : empty;
+};
+const pagedRows = (key, rows, fn) => pager(key, rows).rows.map(fn).join('');
 const bdt = (v) => (v < 0 ? '−' : '') + '৳' + f(Math.abs(v));
 const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const mlabel = (m, short) => MON[+m.slice(5, 7) - 1] + ' ' + (short ? m.slice(2, 4) : m.slice(0, 4));

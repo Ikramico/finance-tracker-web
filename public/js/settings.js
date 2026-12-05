@@ -20,7 +20,7 @@ ${I('sbd', 'Share of your total income that comes from these apps, %', +(c.bd * 
 <div class=form>${I('sc', 'Decay age c, days', c.c, 'number')}${I('sb', 'Decay exponent b', c.b, 'number')}${I('sk', 'Web promo: extra revenue per 1,000 spent', c.kw, 'number')}${I('su', 'Push promo: extra revenue per 1,000 spent', c.kp, 'number')}
 ${I('sre', 'Re-base on the last N real days', c.rebase, 'number')}${I('sfl', 'Lowest adjustment factor', c.fmin, 'number')}${I('sfh', 'Highest adjustment factor', c.fmax, 'number')}${I('spd', 'Days from promo spend to first extra revenue', c.promoDelay, 'number')}</div></div>
 </div>
-<button type=submit>Save settings</button></form>`;
+<div class=savebar><button type=submit>Save settings</button></div></form>`;
 }
 
 const saveSet = run(async () => {

@@ -2,7 +2,18 @@
 /* Forecast tab: daily revenue by app (real days and forecast days) with month-to-date totals,
    a chart, monthly revenue by app with a running total, and promo spend against the extra earning it brings. */
 
-let fcApp = '', fcDays = 30;
+let fcApp = '', fcDays = 0; // 0 = the running month, 1st to last day
+// The days shown: the running month by default, or a week back and the next N days.
+function fcRange() {
+  const t = today(), out = [];
+  if (!fcDays) {
+    const m = mo(t);
+    for (let i = 1; i <= monthDays(m); i++) out.push(m + '-' + String(i).padStart(2, '0'));
+    return out;
+  }
+  for (let i = -7; i <= fcDays; i++) out.push(add(t, i));
+  return out;
+}
 
 function forecast() {
   const c = W.cfg, E = forecastEngine(), t = today();
@@ -18,8 +29,7 @@ function forecast() {
     for (let x = d.slice(0, 7) + '-01'; x <= d; x = add(x, 1)) s += rowTotal(x);
     return s;
   };
-  const days = [];
-  for (let i = -7; i <= fcDays; i++) days.push(add(t, i));
+  const days = fcRange();
   const show = (x) => (x ? `<span style="${x.real ? '' : 'color:var(--a);font-style:italic'}">${f(x.v)}</span>` : '<small>·</small>');
 
   const months = [...new Set(shown.flatMap((a) => Object.keys(E.ga[a] || {})))].sort();
@@ -32,18 +42,17 @@ function forecast() {
   });
 
   return `<div class=c><div class=hd><span><label style="flex-direction:row;align-items:center;gap:8px">App <select onchange="fcApp=this.value;render()"><option value="">All apps</option>${has.map((a) => `<option${fcApp == a ? ' selected' : ''}>${esc(a)}</option>`).join('')}</select></label></span>
-<span class=seg>${[14, 30, 60, 90].map((n) => `<button class="${fcDays == n ? 'on' : ''}" onclick="fcDays=${n};render()">Next ${n} days</button>`).join('')}</span></div>
+<span class=seg>${[0, 30, 60, 90].map((n) => `<button class="${fcDays == n ? 'on' : ''}" onclick="fcDays=${n};render()">${n ? 'Next ' + n + ' days' : 'This month'}</button>`).join('')}</span></div>
 <div class="ch tall"><canvas id=c11></canvas></div>
 <small>Solid numbers are days you entered. <span style="color:var(--a);font-style:italic">Amber italics</span> are forecast, including days you skipped before your last entry (they use the model, like the Excel). A dot means no data for that app yet.</small></div>
 <div class="c w"><b>Daily revenue by app (BDT)</b>
-<table class=n><tr><th>Date${shown.map((a) => '<th>' + esc(a)).join('')}<th>Total<th>Month to date</tr>${days.map((d) => `<tr${d == t ? ' style=font-weight:650;background:var(--g2)' : ''}><td class=dt>${d}${d == t ? ' <span class=tag>today</span>' : ''}${shown.map((a) => '<td>' + show(cell(a, d))).join('')}<td>${f(rowTotal(d))}<td>${f(mtd(d))}</tr>`).join('')}</table></div>
+<table class=n><tr><th>Date${shown.map((a) => '<th>' + esc(a)).join('')}<th>Total<th>Month to date</tr>${(fcDays ? (rs, fn) => pagedRows('fc', rs, fn) : (rs, fn) => { PG.fc = { ...(PG.fc || {}), bar: '' }; return rs.map(fn).join(''); })(days, (d) => `<tr${d == t ? ' style=font-weight:650;background:var(--g2)' : ''}><td class=dt>${d}${d == t ? ' <span class=tag>today</span>' : ''}${shown.map((a) => '<td>' + show(cell(a, d))).join('')}<td>${f(rowTotal(d))}<td>${f(mtd(d))}</tr>`)}</table>${PG.fc.bar}</div>
 <div class="c w"><b>Monthly revenue by app (BDT)</b><br><small>Real days plus forecast for the rest of each month. The last column adds the months up.</small>
 <table class=n><tr><th>Month${shown.map((a) => '<th>' + esc(a)).join('')}<th>Total<th>Cumulative total</tr>${monthly.map((r) => `<tr><td>${r.m}${shown.map((a) => '<td>' + f(mv(a, r.m))).join('')}<td>${f(r.total)}<td>${f(r.run)}</tr>`).join('')}</table></div>`;
 }
 
 function chartsForecast() {
-  const c = W.cfg, E = forecastEngine(), t = today(), days = [];
-  for (let i = -7; i <= fcDays; i++) days.push(add(t, i));
+  const c = W.cfg, E = forecastEngine(), days = fcRange();
   const act = new Map(D.daily.filter((r) => r.rev != null).map((r) => [r.d + '|' + r.app, r.rev]));
   const val = (a, d) => (act.has(d + '|' + a) ? act.get(d + '|' + a) : E.fa[a] && E.fa[a][d] != null ? E.fa[a][d] : null);
   const labels = days.map((d) => d.slice(5));

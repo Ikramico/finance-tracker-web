@@ -164,7 +164,7 @@ function agTx() {
 <select onchange="agf.t=this.value;render()"><option value="">All types</option>${AGTYPES.map((t) => `<option${agf.t == t ? ' selected' : ''}>${t}</option>`).join('')}</select>
 <input placeholder=Search value="${esc(agf.q)}" onchange="agf.q=this.value;render()" style=width:140px></span></div>
 <small>${shown.length} transactions, total ${f(sum(shown, (r) => r.amt))}</small>
-<table><tr><th>Date<th>Type<th>Category<th>Description<th>Founder<th style=text-align:right>Amount<th></tr>${shown.slice(0, 300).map((r) => `<tr><td class=dt>${r.d.slice(0, 7)}<td>${r.type}<td>${esc(r.cat)}<td>${esc(r.descr)}${r.emp ? ' <small>(' + esc(r.emp) + ')</small>' : ''}<td>${esc(r.founder)}<td style=text-align:right>${f(r.amt)}<td style=white-space:nowrap>${r.src ? '<span class=tag>From ledger</span>' : `<button class=g onclick="agTxEdit=${r.id};render();window.scrollTo(0,0)">Edit</button> <button class=d onclick="agDelTx(${r.id})">Delete</button>`}</tr>`).join('')}</table></div></div>`;
+<table><tr><th>Date<th>Type<th>Category<th>Description<th>Founder<th style=text-align:right>Amount<th></tr>${pagedRows('ag', shown, (r) => `<tr><td class=dt>${r.d.slice(0, 7)}<td>${r.type}<td>${esc(r.cat)}<td>${esc(r.descr)}${r.emp ? ' <small>(' + esc(r.emp) + ')</small>' : ''}<td>${esc(r.founder)}<td style=text-align:right>${f(r.amt)}<td style=white-space:nowrap>${r.src ? '<span class=tag>From ledger</span>' : `<button class=g onclick="agTxEdit=${r.id};render();window.scrollTo(0,0)">Edit</button> <button class=d onclick="agDelTx(${r.id})">Delete</button>`}</tr>`)}</table>${PG.ag.bar}</div></div>`;
 }
 const agSaveTx = run(async () => {
   const b = { d: $('tx1').value, type: $('tx2').value, cat: $('tx3').value, descr: $('tx4').value, founder: $('tx5').value, amt: $('tx6').value, emp: $('tx7').value, note: $('tx8').value };
@@ -241,7 +241,7 @@ function agSet() {
 <label>Count expenses a founder paid personally as investment<select id=as5><option value=1${c.countPersonal ? ' selected' : ''}>Yes</option><option value=0${c.countPersonal ? '' : ' selected'}>No</option></select></label>
 ${I('as6', 'Opening company cash', c.openCash, 'number')}${I('as7', 'First month tracked', (c.firstMonth || '').slice(0, 7), 'month')}${I('as8', 'Report date', c.reportDate, 'date', 'Blank = today. Used for employee months.')}
 <label>Who am I<select id=as9><option value="">Choose</option>${c.founders.map((x) => `<option${x.name == me ? ' selected' : ''}>${esc(x.name)}</option>`).join('')}</select><small>Used when you tick “Also record in the Agency book” on a ledger entry.</small></label></div>
-<button type=submit>Save settings</button></form>
+<div class=savebar><button type=submit>Save settings</button></div></form>
 <div class=c><b>People with access</b><p><small>Everyone listed here can see and change this book, and nothing else of yours. A founder needs their own account first.</small></p>
 <table><tr><th>Username<th></tr>${AG.members.map((m) => `<tr><td>${esc(m.u)}${m.owner ? ' <span class=tag>Owner</span>' : ''}<td style=text-align:right>${AG.mine && !m.owner ? `<button class=d onclick="agRemoveMember('${esc(m.u)}')">Remove</button>` : ''}</tr>`).join('')}</table>
 <div class=form><label>Add by username<input id=am1 autocapitalize=off></label></div><button onclick=agAddMember()>Give access</button></div>
