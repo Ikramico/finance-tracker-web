@@ -6,10 +6,10 @@
 :root{
   --bg:#0b120e;--surface:#121c16;--raised:#18261f;--line:#25372d;--line2:#1b2a22;
   --ink:#e8f3ed;--mute:#8fa59a;--on-brand:#ffffff;
-  --in:#1fa971;--out:#d6479b;--forecast:#e0a21b;--actual:#1d9bd1;--info:#3d73e0;--extra:#8458e6;
-  --lime:#7fae1b;--orange:#e07a1f;--teal:#16a3a3;--pink:#b83fb8;--indigo:#5b5fd6;--sun:#c9a400;
+  --in:#1fa971;--out:#ee7621;--forecast:#e0a21b;--actual:#1d9bd1;--info:#3d73e0;--extra:#8458e6;
+  --lime:#7fae1b;--orange:#e07a1f;--teal:#16a3a3;--pink:#a8714e;--indigo:#5b5fd6;--sun:#c9a400;
   --brand:#1fa971;
-  --out-grad:#d6479b;
+  --out-grad:#ee7621;
   --shadow:0 10px 30px rgba(0,0,0,.35);
   /* legacy names, so every older rule and inline style keeps working */
   --paper:var(--bg);--panel:var(--surface);--g:var(--in);--r:var(--out);--a:var(--forecast);--b:var(--info);
@@ -19,10 +19,10 @@
 @media(prefers-color-scheme:light){:root{
   --bg:#eef4f0;--surface:#fff;--raised:#f4f9f6;--line:#d3e0d9;--line2:#e5eee9;
   --ink:#10211a;--mute:#566b61;--on-brand:#fff;
-  --in:#0b8a5c;--out:#b8317a;--forecast:#b98200;--actual:#0b7fb0;--info:#2f5fcf;--extra:#6a43d0;
-  --lime:#5f8a10;--orange:#c4640f;--teal:#0a8585;--pink:#9a2f9a;--indigo:#4348c0;--sun:#a08400;
+  --in:#0b8a5c;--out:#c4560a;--forecast:#b98200;--actual:#0b7fb0;--info:#2f5fcf;--extra:#6a43d0;
+  --lime:#5f8a10;--orange:#c4640f;--teal:#0a8585;--pink:#8a5636;--indigo:#4348c0;--sun:#a08400;
   --brand:#0b8a5c;
-  --out-grad:#b8317a;
+  --out-grad:#c4560a;
   --shadow:0 8px 24px rgba(16,33,26,.1);
 }}
 *{box-sizing:border-box}
@@ -92,7 +92,7 @@ p{margin:6px 0}
 .rw{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(76px,1fr);gap:4px;margin-top:14px;overflow-x:auto;padding-bottom:2px}
 .rc{border-radius:8px;padding:7px 9px;background:color-mix(in srgb,var(--in) 22%,var(--surface));color:#c9f5e2;min-width:0;border:1px solid color-mix(in srgb,var(--in) 30%,transparent);transition:transform .15s}
 .rc:hover{transform:translateY(-2px)}
-.rc.neg{background:color-mix(in srgb,var(--out) 24%,var(--surface));color:#fbd0e6;border-color:color-mix(in srgb,var(--out) 32%,transparent)}
+.rc.neg{background:color-mix(in srgb,var(--out) 24%,var(--surface));color:#ffd9b8;border-color:color-mix(in srgb,var(--out) 32%,transparent)}
 .rc.low{outline:2px solid currentColor;outline-offset:-2px}
 .rc small{display:block;color:inherit;opacity:.8}
 .rc b{font-size:14px;font-weight:650}
@@ -150,7 +150,7 @@ td button{height:30px;padding:0 10px}
 .brand h2{font-size:clamp(26px,3.2vw,40px);line-height:1.1;letter-spacing:-.02em;font-weight:650;color:#fff;max-width:16ch}
 .brand p{color:#bcd8cc;max-width:44ch;font-size:16px}
 .brand .rw{margin:0;max-width:520px}
-.brand .rc{background:rgba(46,230,166,.16);color:#9af5d3;border-color:rgba(46,230,166,.3)}.brand .rc.neg{background:rgba(255,107,139,.16);color:#ffb3c4;border-color:rgba(255,107,139,.32)}
+.brand .rc{background:rgba(46,230,166,.16);color:#9af5d3;border-color:rgba(46,230,166,.3)}.brand .rc.neg{background:rgba(238,118,33,.18);color:#ffcc99;border-color:rgba(238,118,33,.35)}
 .brand small{color:#9cc4b5}
 .formside{display:grid;place-items:center;padding:28px 20px;background:var(--bg)}
 .fcard{width:min(420px,100%)}
