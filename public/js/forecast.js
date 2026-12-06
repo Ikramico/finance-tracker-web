@@ -15,6 +15,21 @@ function fcRange() {
   return out;
 }
 
+// How the forecast tunes itself, and how close it would have been over the last weeks.
+function modelCard() {
+  const F = fitModel(), c = W.cfg, p1 = (v) => (v == null ? '·' : (v * 100).toFixed(1) + '%'), r1 = (v) => Math.round(v * 100) / 100;
+  if (!F.on || !F.ready) {
+    return `<div class=c><b>Forecast model</b><p><small>${esc(F.why)} The decay (age ${r1(+c.c)}, exponent ${r1(+c.b)}) and the promo effect (${r1(+c.kw)} web, ${r1(+c.kp)} push per 1,000) come from Settings.${F.on && F.err0 != null ? ` Replaying the last weeks, the forecast was off by ${p1(F.err0)} on average.` : ''}</small></p></div>`;
+  }
+  return `<div class="c w"><b>Forecast model</b> <span class=tag>tuned from your data</span>
+<p><small>The app replayed the last weeks (${F.n} test days): forecast from an earlier day, then compared with what really came in. The decay and promo effect below fit that best, weighted ${Math.round(F.w * 100)}% towards your data and the rest towards your Settings. They update by themselves as you record more days. Average miss: <b>${p1(F.errUsed)}</b> now, ${p1(F.err0)} with the fixed Settings numbers.</small></p>
+<table class=n><tr><th>Setting<th>In Settings<th>Used now</tr>
+<tr><td>Decay age c, days<td>${r1(+c.c)}<td>${r1(F.C)}</tr>
+<tr><td>Decay exponent b<td>${r1(+c.b)}<td>${r1(F.B)}</tr></table>
+<table class=n><tr><th>App<th>Promo effect<th>Web per 1,000<th>Push per 1,000<th>Test days<th>Miss before<th>Miss after</tr>
+${Object.entries(F.apps).map(([a, x]) => `<tr><td>${esc(a)}<td>×${r1(x.m)}<td>${r1(+c.kw * x.m)}<td>${r1(+c.kp * x.m)}<td>${x.n}<td>${p1(x.err0)}<td>${p1(x.err)}</tr>`).join('')}</table></div>`;
+}
+
 function forecast() {
   const c = W.cfg, E = forecastEngine(), t = today();
   const has = c.apps.filter((a) => E.fa[a] || D.daily.some((r) => r.app == a && r.rev != null));
@@ -45,6 +60,7 @@ function forecast() {
 <span class=seg>${[0, 30, 60, 90].map((n) => `<button class="${fcDays == n ? 'on' : ''}" onclick="fcDays=${n};render()">${n ? 'Next ' + n + ' days' : 'This month'}</button>`).join('')}</span></div>
 <div class="ch tall"><canvas id=c11></canvas></div>
 <small>Solid numbers are days you entered. <span style="color:var(--a);font-style:italic">Amber italics</span> are forecast, including days you skipped before your last entry (they use the model, like the Excel). A dot means no data for that app yet.</small></div>
+${modelCard()}
 <div class="c w"><b>Daily revenue by app (BDT)</b>
 <table class=n><tr><th>Date${shown.map((a) => '<th>' + esc(a)).join('')}<th>Total<th>Month to date</tr>${(fcDays ? (rs, fn) => pagedRows('fc', rs, fn) : (rs, fn) => { PG.fc = { ...(PG.fc || {}), bar: '' }; return rs.map(fn).join(''); })(days, (d) => `<tr${d == t ? ' style=font-weight:650;background:var(--g2)' : ''}><td class=dt>${d}${d == t ? ' <span class=tag>today</span>' : ''}${shown.map((a) => '<td>' + show(cell(a, d))).join('')}<td>${f(rowTotal(d))}<td>${f(mtd(d))}</tr>`)}</table>${PG.fc.bar}</div>
 <div class="c w"><b>Monthly revenue by app (BDT)</b><br><small>Real days plus forecast for the rest of each month. The last column adds the months up.</small>

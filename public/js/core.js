@@ -34,7 +34,7 @@ function pager(key, rows) {
   const size = s.size || n || 1, pages = Math.max(1, Math.ceil(n / size));
   s.page = Math.min(Math.max(1, s.page), pages);
   const from = (s.page - 1) * size, to = Math.min(n, from + size);
-  s.bar = n <= 30 ? '' : `<div class=pg><small>${from + 1}–${to} of ${n}</small><span class=pgb><button class=g ${s.page <= 1 ? 'disabled' : ''} onclick="pgGo('${key}',${s.page - 1})">‹ Previous</button><b>Page ${s.page} of ${pages}</b><button class=g ${s.page >= pages ? 'disabled' : ''} onclick="pgGo('${key}',${s.page + 1})">Next ›</button></span><label>Per page <select onchange="pgSize('${key}',this.value)">${[30, 50, 100, 0].map((v) => `<option value=${v}${s.size === v ? ' selected' : ''}>${v || 'All'}</option>`).join('')}</select></label></div>`;
+  s.bar = n <= 30 ? '' : `<div class=pgbar><small>${from + 1}–${to} of ${n}</small><span class=pgb><button class=g ${s.page <= 1 ? 'disabled' : ''} onclick="pgGo('${key}',${s.page - 1})">‹ Previous</button><b>Page ${s.page} of ${pages}</b><button class=g ${s.page >= pages ? 'disabled' : ''} onclick="pgGo('${key}',${s.page + 1})">Next ›</button></span><span class=pgs>Per page <select class=pgsel onchange="pgSize('${key}',this.value)">${[30, 50, 100, 0].map((v) => `<option value=${v}${s.size === v ? ' selected' : ''}>${v || 'All'}</option>`).join('')}</select></span></div>`;
   return { rows: rows.slice(from, from + size), bar: s.bar };
 }
 const pgGo = (k, p) => {
@@ -60,7 +60,8 @@ const pct = (v) => (v == null || !Number.isFinite(v) ? '' : (v * 100).toFixed(1)
 // Workspace defaults. Everything here can be changed in Settings or on the Apps tab.
 const DEF = {
   me: 'A', apps: [], groups: {}, appGroup: {},
-  c: 10.1, b: 1.1, kw: 25, kp: 40,        // decay and promo boost per 1,000 spent
+  c: 10.1, b: 1.1, kw: 25, kp: 40,        // decay and promo boost per 1,000 spent (the starting point; see auto)
+  auto: true,                               // let the forecast tune decay and promo effect from the recorded days
   rebase: 7, fmin: 0.2, fmax: 3, promoDelay: 0, // re-basing on the last N real days, factor limits, days until promo pays
   open: 0, cashFrom: '',                    // opening cash, and the date cash counting starts
   bd: 0.9,                                  // share of your total income that comes from the apps

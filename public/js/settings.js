@@ -17,6 +17,7 @@ ${I('sps', 'Plan start month', c.planStart, 'month', 'Blank = this month')}${I('
 ${I('sbd', 'Share of your total income that comes from these apps, %', +(c.bd * 100).toFixed(2), 'number', 'The rest is estimated as other income')}${I('spb', 'Extra promo money not in the ledger', c.promoBudget, 'number', 'Investor money in the ledger already pays for promo. Add here only money that is not recorded there (usually 0)')}${I('spl', 'Promotion is paid this many months before it runs', c.promoLead, 'number', '1 = last month’s money pays for this month’s promo')}</div></div>
 <div class=c><b>Monthly costs</b><p><small>Expense categories and their budgets now live on the Expense tab.</small></p><button class=g type=button onclick="go('exp')">Open Expense</button></div>
 <div class=c><b>Forecast tuning</b>
+<label class=chk><input type=checkbox id=sauto ${c.auto !== false ? 'checked' : ''}> Tune decay and promo effect from my recorded days (the numbers below are the starting point)</label>
 <div class=form>${I('sc', 'Decay age c, days', c.c, 'number')}${I('sb', 'Decay exponent b', c.b, 'number')}${I('sk', 'Web promo: extra revenue per 1,000 spent', c.kw, 'number')}${I('su', 'Push promo: extra revenue per 1,000 spent', c.kp, 'number')}
 ${I('sre', 'Re-base on the last N real days', c.rebase, 'number')}${I('sfl', 'Lowest adjustment factor', c.fmin, 'number')}${I('sfh', 'Highest adjustment factor', c.fmax, 'number')}${I('spd', 'Days from promo spend to first extra revenue', c.promoDelay, 'number')}</div></div>
 </div>
@@ -27,7 +28,7 @@ const saveSet = run(async () => {
   const g = (i) => $(i).value, n = (i) => +g(i) || 0;
   await saveCfg({
     open: n('so'), cashFrom: g('sf'), planStart: g('sps'), planMonths: Math.max(1, n('spn') || 13), bd: Math.min(1, Math.max(0.01, n('sbd') / 100)), promoBudget: n('spb'), promoLead: Math.max(0, Math.round(n('spl'))),
-    c: n('sc'), b: n('sb'), kw: n('sk'), kp: n('su'), rebase: Math.max(1, n('sre') || 7), fmin: n('sfl') || 0.2, fmax: n('sfh') || 3, promoDelay: n('spd'),
+    c: n('sc'), b: n('sb'), kw: n('sk'), kp: n('su'), rebase: Math.max(1, n('sre') || 7), fmin: n('sfl') || 0.2, fmax: n('sfh') || 3, promoDelay: n('spd'), auto: $('sauto').checked,
   });
   render();
 });

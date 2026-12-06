@@ -17,18 +17,66 @@ function forecastEngine(noPromo = false) {
   return fcCache.v[key] || (fcCache.v[key] = buildForecast(noPromo));
 }
 
+const dayDiff = (a, b) => Math.round((Date.parse(a) - Date.parse(b)) / 864e5);
+
+// The forecast model for one app as it stood on day `asOf` (a day you really entered):
+//   level(t)  the saved baseline curve (or the average of the last 7 real days), decaying with age
+//   boost(t)  extra revenue from promo spend, decaying with age
+//   factor    your last N real days / the model for those days, kept between the lowest and highest allowed factor
+// P = { C, B, kw, kp }: decay age, decay exponent, extra revenue per 1,000 of web and of push promo.
+function appModelAt(ctx, P, asOf, noPromo) {
+  const c = W.cfg, N = Math.max(1, +c.rebase || 7), lo = +c.fmin || 0.2, hi = +c.fmax || 3, off = +c.promoDelay || 0;
+  const g = (d) => Math.pow(1 + d / P.C, -P.B), { actual, rs, B0, bEnd, mine } = ctx;
+  let level, boost, factor = 1;
+  if (B0) {
+    level = (t) => (B0[t] != null ? B0[t] : t > bEnd ? B0[bEnd] * g(dayDiff(t, bEnd)) : 0);
+    boost = (t) => {
+      let v = 0;
+      for (const r of mine) {
+        const d = dayDiff(t, r.d) - off;
+        if (d >= 0) v += (((r.web || 0) * P.kw + (r.push || 0) * P.kp) / 1000) * g(d);
+      }
+      return v;
+    };
+    let num = 0, den = 0;
+    for (let i = 0, t = asOf; i < N; i++, t = add(t, -1)) {
+      if (actual.has(t)) {
+        num += actual.get(t);
+        den += level(t) + (noPromo ? 0 : boost(t)); // only days you really entered, like the Excel
+      }
+    }
+    factor = den > 0 && num > 0 ? Math.min(hi, Math.max(lo, num / den)) : 1;
+  } else {
+    // No baseline: average of the last 7 real days, decaying, plus promo spend entered after that day.
+    const i = ctx.idx.get(asOf), l7 = rs.slice(Math.max(0, i - 6), i + 1), avg = sum(l7, (r) => r.rev) / l7.length, sp = mine.filter((r) => r.d > asOf);
+    level = (t) => avg * g(dayDiff(t, asOf));
+    boost = (t) => {
+      let v = 0;
+      for (const r of sp) if (r.d <= t) v += (((r.web || 0) * P.kw + (r.push || 0) * P.kp) / 1000) * g(dayDiff(t, r.d));
+      return v;
+    };
+  }
+  return { level, boost, factor };
+}
+
+// Everything the model needs to know about one app's recorded days, promos and baseline.
+function appContext(a, baseBy, promoAll) {
+  const rs = D.daily.filter((r) => r.app == a && r.rev != null).sort((x, y) => (x.d < y.d ? -1 : x.d > y.d ? 1 : 0));
+  if (!rs.length) return null;
+  const B0 = baseBy[a], bd = B0 ? Object.keys(B0).sort() : [];
+  return { a, rs, actual: new Map(rs.map((r) => [r.d, r.rev])), idx: new Map(rs.map((r, i) => [r.d, i])), B0, bEnd: bd[bd.length - 1], mine: promoAll.filter((r) => r.app == a), first: rs[0].d, last: rs[rs.length - 1].d };
+}
+
 function buildForecast(noPromo) {
-  const c = W.cfg, C = +c.c, B = +c.b, N = Math.max(1, +c.rebase || 7), lo = +c.fmin || 0.2, hi = +c.fmax || 3, off = +c.promoDelay || 0;
+  const c = W.cfg, manual = { C: +c.c, B: +c.b, kw: +c.kw, kp: +c.kp };
   const gm = {}, gdA = {}, gdF = {}, fa = {}, ga = {}, px = {}, lastBy = {};
   const baseBy = {};
   D.base.forEach((r) => ((baseBy[r.app] = baseBy[r.app] || {})[r.d] = r.rev));
   const promoAll = D.daily.filter((r) => (r.web || 0) + (r.push || 0) > 0);
-  const day = (a, b) => Math.round((Date.parse(a) - Date.parse(b)) / 864e5);
   for (const a of c.apps) {
-    const rs = D.daily.filter((r) => r.app == a && r.rev != null).sort((x, y) => (x.d < y.d ? -1 : x.d > y.d ? 1 : 0));
-    if (!rs.length) continue;
-    const actual = new Map(rs.map((r) => [r.d, r.rev]));
-    const first = rs[0].d, last = rs[rs.length - 1].d, B0 = baseBy[a], mine = promoAll.filter((r) => r.app == a);
+    const ctx = appContext(a, baseBy, promoAll);
+    if (!ctx) continue;
+    const { rs, actual, first, last, B0, bEnd } = ctx;
     lastBy[a] = last;
     ga[a] = {};
     px[a] = {};
@@ -37,38 +85,9 @@ function buildForecast(noPromo) {
       ga[a][mo(r.d)] = (ga[a][mo(r.d)] || 0) + r.rev;
       gdA[r.d] = (gdA[r.d] || 0) + r.rev;
     }
-    // level = the curve before promo boosts; boost = decaying extra revenue from promo spend
-    let level, boost, factor = 1, to, from;
-    if (B0) {
-      const bd = Object.keys(B0).sort(), bEnd = bd[bd.length - 1];
-      level = (t) => (B0[t] != null ? B0[t] : t > bEnd ? B0[bEnd] * Math.pow(1 + day(t, bEnd) / C, -B) : 0);
-      boost = (t) => {
-        let v = 0;
-        for (const r of mine) if (day(t, r.d) - off >= 0) v += (((r.web || 0) * c.kw + (r.push || 0) * c.kp) / 1000) * Math.pow(1 + (day(t, r.d) - off) / C, -B);
-        return v;
-      };
-      let num = 0, den = 0;
-      for (let i = 0, t = last; i < N; i++, t = add(t, -1)) {
-        if (actual.has(t)) {
-          num += actual.get(t);
-          den += level(t) + (noPromo ? 0 : boost(t)); // only days you really entered, like the Excel
-        }
-      }
-      factor = den > 0 && num > 0 ? Math.min(hi, Math.max(lo, num / den)) : 1;
-      from = first;
-      to = add(last, Math.max(150, bEnd > last ? day(bEnd, last) : 0));
-    } else {
-      // No baseline: average of the last 7 real days, decaying, plus promo spend entered after the last real day.
-      const l7 = rs.slice(-7), avg = sum(l7, (r) => r.rev) / l7.length, sp = mine.filter((r) => r.d > last);
-      level = (t) => avg * Math.pow(1 + day(t, last) / C, -B);
-      boost = (t) => {
-        let v = 0;
-        for (const r of sp) if (r.d <= t) v += (((r.web || 0) * c.kw + (r.push || 0) * c.kp) / 1000) * Math.pow(1 + day(t, r.d) / C, -B);
-        return v;
-      };
-      from = add(last, 1);
-      to = add(last, 150);
-    }
+    // Saved baselines keep your own numbers; otherwise the parameters follow the data (see fitModel).
+    const P = noPromo ? manual : modelParams(a), { level, boost, factor } = appModelAt(ctx, P, last, noPromo);
+    const from = B0 ? first : add(last, 1), to = add(last, B0 ? Math.max(150, bEnd > last ? dayDiff(bEnd, last) : 0) : 150);
     fa[a] = {};
     for (let t = from; t <= to; t = add(t, 1)) {
       if (actual.has(t)) continue;
@@ -82,6 +101,83 @@ function buildForecast(noPromo) {
     }
   }
   return { gm, ga, px, gdA, gdF, fa, lastBy };
+}
+
+// ---- self-tuning: the decay and the promo effect follow your data ---------------------------------------------
+// The settings (decay age 10.1, exponent 1.1, 25 and 40 per 1,000) are only a starting point. With enough days recorded
+// the app replays the last weeks: forecast from an earlier day, compare with what really happened, and keep the decay
+// and promo effect that would have been closest. More days recorded = more weight on what the data says.
+const FIT = { C: [5, 7, 10.1, 14, 20, 28], B: [0.5, 0.7, 0.9, 1.1, 1.4, 1.8, 2.3], M: [0, 0.5, 1, 1.5, 2, 3], HORIZON: 7, WINDOW: 45, STEP: 3, MIN_TESTS: 40, PRIOR: 30 };
+let fitCache = { d: null, c: null, v: null };
+function fitModel() {
+  if (fitCache.d === D && fitCache.c === W.cfg && fitCache.v) return fitCache.v;
+  const v = fitModelRaw();
+  fitCache = { d: D, c: W.cfg, v };
+  return v;
+}
+function fitModelRaw() {
+  const c = W.cfg, N = Math.max(1, +c.rebase || 7), out = { on: c.auto !== false, ready: false, C: +c.c, B: +c.b, apps: {}, n: 0, w: 0, err: null, err0: null, why: '' };
+  if (!out.on) return { ...out, why: 'Auto-tuning is off in Settings.' };
+  const baseBy = {};
+  D.base.forEach((r) => ((baseBy[r.app] = baseBy[r.app] || {})[r.d] = r.rev));
+  const promoAll = D.daily.filter((r) => (r.web || 0) + (r.push || 0) > 0);
+  // Test origins: every few days over the last weeks, each forecasting the next few days that you really entered.
+  const tests = [];
+  for (const a of c.apps) {
+    const ctx = appContext(a, baseBy, promoAll);
+    if (!ctx || ctx.rs.length < N + 10) continue;
+    const origins = [];
+    for (let i = ctx.rs.length - 2; i >= Math.max(N + 3, ctx.rs.length - FIT.WINDOW); i -= FIT.STEP) origins.push(ctx.rs[i].d);
+    const cases = origins.map((T) => ({ T, days: ctx.rs.filter((r) => r.d > T && dayDiff(r.d, T) <= FIT.HORIZON) })).filter((x) => x.days.length);
+    if (cases.length) tests.push({ ctx, cases, n: sum(cases, (x) => x.days.length) });
+  }
+  out.n = sum(tests, (x) => x.n);
+  if (out.n < FIT.MIN_TESTS) return { ...out, why: `Needs more recorded days: ${out.n} of ${FIT.MIN_TESTS} test days so far.` };
+  const base = { kw: +c.kw, kp: +c.kp };
+  // error (sum of absolute misses) of one app for one setting
+  const miss = (t, C, B, m) => {
+    const P = { C, B, kw: base.kw * m, kp: base.kp * m };
+    let e = 0;
+    for (const cs of t.cases) {
+      const M = appModelAt(t.ctx, P, cs.T, false);
+      for (const r of cs.days) e += Math.abs((M.level(r.d) + M.boost(r.d)) * M.factor - r.rev);
+    }
+    return e;
+  };
+  const total = sum(tests, (t) => sum(t.cases, (x) => sum(x.days, (r) => r.rev))) || 1;
+  const Cs = [...new Set([...FIT.C, +c.c])].filter((x) => x > 0), Bs = [...new Set([...FIT.B, +c.b])].filter((x) => x > 0);
+  let best = null;
+  for (const C of Cs) for (const B of Bs) {
+    const per = tests.map((t) => FIT.M.map((m) => ({ m, e: miss(t, C, B, m) })).reduce((x, y) => (y.e < x.e ? y : x)));
+    const e = sum(per, (x) => x.e);
+    if (!best || e < best.e) best = { C, B, e, per };
+  }
+  const e0 = sum(tests, (t) => miss(t, +c.c, +c.b, 1));
+  out.err0 = e0 / total;
+  out.err = best.e / total;
+  // Only move away from your settings when the replay says it would have been clearly closer, and by how much the data allows.
+  const w = out.n / (out.n + FIT.PRIOR);
+  out.w = w;
+  out.ready = best.e < e0 * 0.98;
+  if (!out.ready) return { ...out, why: 'Your settings already fit the recorded days as well as anything else tried.' };
+  out.C = +c.c + w * (best.C - +c.c);
+  out.B = +c.b + w * (best.B - +c.b);
+  out.fitC = best.C;
+  out.fitB = best.B;
+  tests.forEach((t, i) => {
+    const m = 1 + w * (best.per[i].m - 1);
+    out.apps[t.ctx.a] = { m, fitM: best.per[i].m, n: t.n, err: miss(t, out.C, out.B, m) / (sum(t.cases, (x) => sum(x.days, (r) => r.rev)) || 1), err0: miss(t, +c.c, +c.b, 1) / (sum(t.cases, (x) => sum(x.days, (r) => r.rev)) || 1) };
+  });
+  // The error you would see with the blended setting (this is the one that is used).
+  out.errUsed = sum(tests, (t) => miss(t, out.C, out.B, out.apps[t.ctx.a].m)) / total;
+  return out;
+}
+// The parameters used for one app: the fitted ones when tuning is on and ready, otherwise your settings.
+function modelParams(a) {
+  const c = W.cfg, F = fitModel();
+  if (!F.ready) return { C: +c.c, B: +c.b, kw: +c.kw, kp: +c.kp };
+  const m = F.apps[a] ? F.apps[a].m : 1;
+  return { C: F.C, B: F.B, kw: +c.kw * m, kp: +c.kp * m };
 }
 
 // Earning per month for every group (the people and percentages behind a set of apps),
@@ -182,11 +278,11 @@ const CAT_RULES = [
 ];
 const catFromNote = (note, names) => { const hit = CAT_RULES.find(([c, re]) => (!names || names.includes(c)) && re.test(note || '')); return hit ? hit[0] : ''; };
 // Chart helpers. Living's lines sit together (its own not-itemised part last) and share one deep violet family;
-// every other category takes the next palette colour, skipping violet.
-const LIVING_TONES = ['#4c35a8', '#6a4bd1', '#7f5be0', '#9570ea', '#a98af0'];
+// every other category takes the next palette colour, skipping the blues.
+const LIVING_TONES = ['#2f3aa8', '#4a57f0', '#6573f5', '#7887ff', '#97a3ff'];
 const groupLiving = (ent) => [...ent.filter((e) => !inLiving(e[0])), ...ent.filter((e) => inLiving(e[0]) && e[0] !== LIVING), ...ent.filter((e) => e[0] === LIVING)];
 const catColors = (names) => {
-  const rest = PAL.filter((_, i) => i !== 3), fam = [...LIVING_SUBS, LIVING];
+  const rest = PAL.filter((_, i) => i !== 9 && i !== 10), fam = [...LIVING_SUBS, LIVING];
   let k = 0;
   return names.map((n) => (inLiving(n) ? LIVING_TONES[fam.indexOf(n)] : rest[k++ % rest.length]));
 };

@@ -1,6 +1,4 @@
 node_modules
 .vercel
-.env*
-!.env.example
-.neon
+.env
 .DS_Store
