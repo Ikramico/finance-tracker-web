@@ -1,0 +1,198 @@
+import { useState } from 'react';
+import { W, groupNames } from '../../lib/state.js';
+import { api, run, load, saveCfg, toast } from '../../lib/actions.js';
+import { f, today, GDEF } from '../../lib/core.js';
+import { calc } from '../../lib/calc.js';
+
+// Apps tab: add apps, and set the people, percentages and investment behind each group of apps.
+const L = (s) => s.split(',').map((x) => x.trim()).filter(Boolean);
+const parsePartners = (s) => L(s).map((x) => { const [a, p] = x.split(':'); return [a.trim(), +p || 0]; });
+
+const FRESH = { an: '', ag: '__new', am1: '', ao2: '', ao1: '', am: '', at: '', ad: today(), asr: '', alg: '', apl: '' };
+
+const addApp = (s) => run(async () => {
+  const c = W.cfg, name = s.an.trim(), sel = s.ag;
+  if (!name) throw new Error('Enter the app name.');
+  if (c.apps.some((a) => a.toLowerCase() === name.toLowerCase())) throw new Error('That app already exists.');
+  const groups = { ...c.groups }, posts = [];
+  let gname = sel;
+  if (sel === '__new') {
+    const mine = parseFloat(s.am1);
+    if (!Number.isFinite(mine)) throw new Error('Enter your profit percentage.');
+    const o2 = parseFloat(s.ao2), other = s.ao1.trim() || 'Partner';
+    const oth = Number.isFinite(o2) ? o2 : Math.max(0, 100 - mine);
+    const myInv = +s.am || 0, otInv = +s.at || 0;
+    const sr = parseFloat(s.asr), lg = parseFloat(s.alg), pl = parseFloat(s.apl);
+    const investors = [];
+    if (myInv > 0) investors.push(c.me);
+    if (otInv > 0) investors.push(other);
+    gname = name;
+    for (let n = 2; groups[gname]; n++) gname = name + ' ' + n;
+    groups[gname] = {
+      share: Number.isFinite(sr) ? sr / 100 : GDEF.share, lag: Number.isFinite(lg) ? lg : GDEF.lag,
+      pool: Number.isFinite(pl) ? pl / 100 : investors.length ? 0.7 : 0,
+      investors, partners: oth > 0 ? [[c.me, mine], [other, oth]] : [[c.me, mine]],
+    };
+    const d = s.ad || today();
+    if (myInv > 0) posts.push({ d, cat: 'Invest: ' + c.me, amt: myInv, note: 'Initial investment: ' + name, grp: gname });
+    if (otInv > 0) posts.push({ d, cat: 'Invest: ' + other, amt: otInv, note: 'Initial investment: ' + name, grp: gname });
+  }
+  await saveCfg({ apps: [...c.apps, name], groups, appGroup: { ...c.appGroup, [name]: gname } });
+  for (const p of posts) await api('POST', `/ws/${W.id}/led`, p);
+  await load();
+});
+
+function AddAppCard() {
+  const gn = groupNames(), [s, setS] = useState(FRESH);
+  const u = (k) => (e) => setS((o) => ({ ...o, [k]: e.target.value }));
+  const I = (k, label, type = 'text', ph = '') => <label>{label}<input type={type} step={type === 'number' ? 'any' : undefined} placeholder={ph} value={s[k]} onChange={u(k)} /></label>;
+  return (
+    <div className="c"><b>Add an app</b>
+      <div className="stack">
+        {I('an', 'App name')}
+        <label>People behind it
+          <select value={s.ag} onChange={u('ag')}>
+            <option value="__new">New people for this app</option>
+            {gn.map((g) => <option key={g} value={g}>Same as {g}</option>)}
+          </select>
+        </label>
+      </div>
+      <div style={{ display: s.ag === '__new' ? '' : 'none' }}>
+        <div className="stack">
+          {I('am1', 'My profit %', 'number', 'e.g. 50')}
+          {I('ao2', "Other person's profit %", 'number', 'Blank = the rest')}
+          {I('ao1', 'Other person name', 'text', 'Partner')}
+        </div>
+        <details><summary>Investment, platform share and payout (all optional)</summary>
+          <div className="stack">
+            {I('am', 'My investment', 'number')}
+            {I('at', "Other person's investment", 'number')}
+            {I('ad', 'Investment date', 'date')}
+            {I('asr', 'Platform share of app revenue, %', 'number', '37.85')}
+            {I('alg', 'Payout lag, months', 'number', '1')}
+            {I('apl', 'Investment-return pool, % of earning', 'number', '70 if there is an investment')}
+          </div>
+        </details>
+      </div>
+      <br />
+      <button onClick={async () => { if (await addApp(s)()) setS(FRESH); }}>Add app</button>
+      <p><small>Only the app name and your profit percentage are needed. Everything else can be filled in later.</small></p>
+    </div>
+  );
+}
+
+const setAppGroup = (a, g) => run(async () => { await saveCfg({ appGroup: { ...W.cfg.appGroup, [a]: g } }); })();
+const delApp = (i) => run(async () => {
+  const a = W.cfg.apps[i];
+  if (!confirm(`Remove "${a}" from the app list? Its daily history stays in the database.`)) return;
+  const appGroup = { ...W.cfg.appGroup };
+  delete appGroup[a];
+  await saveCfg({ apps: W.cfg.apps.filter((_, j) => j !== i), appGroup });
+})();
+
+function GroupsCard() {
+  const [s, setS] = useState({ n: '', s: '', l: '', p: '', i: '', r: '' });
+  const u = (k) => (e) => setS((o) => ({ ...o, [k]: e.target.value }));
+  const I = (k, label, type = 'text', ph = '') => <label>{label}<input type={type} step={type === 'number' ? 'any' : undefined} placeholder={ph} value={s[k]} onChange={u(k)} /></label>;
+  const add = run(async () => {
+    const name = s.n.trim();
+    if (!name) throw new Error('Give the group a name.');
+    if (W.cfg.groups[name]) throw new Error('A group with that name already exists.');
+    const sr = parseFloat(s.s), lg = parseFloat(s.l), pl = parseFloat(s.p);
+    const investors = L(s.i), partners = parsePartners(s.r);
+    if (!partners.length) partners.push([W.cfg.me, 100]);
+    await saveCfg({ groups: { ...W.cfg.groups, [name]: {
+      share: Number.isFinite(sr) ? sr / 100 : GDEF.share, lag: Number.isFinite(lg) ? lg : GDEF.lag,
+      pool: Number.isFinite(pl) ? pl / 100 : investors.length ? 0.7 : 0, investors, partners } } });
+    setS({ n: '', s: '', l: '', p: '', i: '', r: '' });
+    toast('Group added');
+  });
+  return (
+    <div className="c">
+      <div className="hd"><b>Groups</b></div>
+      <p><small>A group is the people and percentages behind one or more apps (for example BDApps, or Main). Add a group here, then pick it when you add an app. You can rename a group on its card below.</small></p>
+      <div className="form">
+        {I('n', 'Group name', 'text', 'e.g. BDApps')}
+        {I('s', 'Platform share of app revenue, %', 'number', '37.85')}
+        {I('l', 'Payout lag, months', 'number', '1')}
+        {I('p', 'Investment-return pool, % of earning', 'number', '70 if there are investors')}
+        {I('i', 'Investors (comma separated)', 'text', 'A, Other investor')}
+        {I('r', 'Profit partners, name:percent', 'text', 'A:50, Other investor:50')}
+      </div>
+      <button onClick={add}>Add group</button>
+    </div>
+  );
+}
+
+function GroupCard({ g, k }) {
+  const gc = W.cfg.groups[g], list = W.cfg.apps.filter((a) => W.cfg.appGroup[a] === g), t = k.G[g];
+  const [s, setS] = useState({ gn: g, gs: +(gc.share * 100).toFixed(4), gl: gc.lag, gp: +(gc.pool * 100).toFixed(4), gi: gc.investors.join(', '), gr: gc.partners.map((p) => p.join(':')).join(', ') });
+  const u = (key) => (e) => setS((o) => ({ ...o, [key]: e.target.value }));
+  const I = (key, label, type = 'number') => <label>{label}<input type={type} step={type === 'number' ? 'any' : undefined} value={s[key]} onChange={u(key)} /></label>;
+  const save = run(async () => {
+    const name = s.gn.trim() || g;
+    if (name !== g && W.cfg.groups[name]) throw new Error('A group with that name already exists.');
+    const val = { share: (+s.gs || 0) / 100, lag: +s.gl || 0, pool: (+s.gp || 0) / 100, investors: L(s.gi), partners: parsePartners(s.gr) };
+    // Keep the order of the groups; the first one is the default.
+    const groups = Object.fromEntries(Object.entries(W.cfg.groups).map(([key, x]) => (key === g ? [name, val] : [key, x])));
+    const appGroup = Object.fromEntries(Object.entries(W.cfg.appGroup).map(([a, x]) => [a, x === g ? name : x]));
+    if (name !== g) await api('POST', `/ws/${W.id}/group-rename`, { from: g, to: name }); // money entries follow the new name
+    await saveCfg({ groups, appGroup });
+    if (name !== g) await load();
+    toast('Saved');
+  });
+  const del = run(async () => {
+    if (groupNames().length < 2) throw new Error('Keep at least one group.');
+    if (!confirm(`Delete the group "${g}"? Ledger entries tagged with it will count under the first group.`)) return;
+    const groups = { ...W.cfg.groups };
+    delete groups[g];
+    await saveCfg({ groups });
+  });
+  return (
+    <div className="c">
+      <div className="hd"><b>People and percentages: {g}</b><small>{list.join(', ') || 'no apps'}</small></div>
+      <div className="form">
+        {I('gn', 'Group name', 'text')}
+        {I('gs', 'Platform share of app revenue, %')}
+        {I('gl', 'Payout lag, months')}
+        {I('gp', 'Investment-return pool, % of earning')}
+        {I('gi', 'Investors (comma separated)', 'text')}
+        {I('gr', 'Profit partners, name:percent', 'text')}
+      </div>
+      <small>Still to recover: {f(t.tot)}. The pool pays investors back first, in proportion to what each still has to recover; the rest is split by the profit percentages.</small><br />
+      <button onClick={save}>Save</button> {list.length ? null : <button className="g" onClick={del}>Delete group</button>}
+    </div>
+  );
+}
+
+export default function Apps() {
+  const c = W.cfg, gn = groupNames(), k = calc();
+  const pctOf = (g, who) => { const p = c.groups[g].partners.find((x) => x[0] === who); return p ? p[1] : ''; };
+  const others = (g) => c.groups[g].partners.filter((p) => p[0] !== c.me).map((p) => p[0] + ' ' + p[1] + '%').join(', ');
+  return (
+    <div className="side2">
+      <AddAppCard />
+      <div>
+        <div className="c w"><b>Your apps</b>
+          <table><tbody>
+            <tr><th>App</th><th>Group</th><th>My %</th><th>Others</th><th></th></tr>
+            {c.apps.length ? c.apps.map((a, i) => {
+              const g = c.appGroup[a];
+              return (
+                <tr key={a}>
+                  <td>{a}</td>
+                  <td><select value={g} onChange={(e) => setAppGroup(a, e.target.value)}>{gn.map((x) => <option key={x}>{x}</option>)}</select></td>
+                  <td>{pctOf(g, c.me)}</td><td>{others(g)}</td>
+                  <td style={{ textAlign: 'right' }}><button className="d" onClick={() => delApp(i)}>Remove</button></td>
+                </tr>
+              );
+            }) : <tr><td colSpan={5}>No apps yet. Add one on the left.</td></tr>}
+          </tbody></table>
+          <small>Apps in the same group share the same people and percentages. Removing an app keeps its history.</small>
+        </div>
+        <GroupsCard />
+        {gn.map((g) => <GroupCard key={g} g={g} k={k} />)}
+      </div>
+    </div>
+  );
+}

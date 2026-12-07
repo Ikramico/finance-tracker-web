@@ -1,1 +1,1 @@
-{"appId":"com.finance.tracker","appName":"Finance Tracker","webDir":"public","server":{"url":"https://YOUR-APP.vercel.app","cleartext":false}}
+{"appId":"com.finance.tracker","appName":"Finance Tracker","webDir":"dist","server":{"url":"https://YOUR-APP.vercel.app","cleartext":false}}

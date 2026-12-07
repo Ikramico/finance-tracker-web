@@ -1,4 +1,6 @@
-'use strict';
+import { W, D, CK, groupNames, grpOf } from './state.js';
+import { f, sum, mo, add, nextM, monthsBetween, monthDays, today } from './core.js';
+import { PAL } from './theme.js';
 /* Calculation engine: forecast, earning split, cash, loans and the monthly plan. */
 
 const ledSum = (fn) => sum(D.led.filter(fn), (r) => r.amt);
@@ -438,3 +440,5 @@ function compareCalc() {
   });
   return { rows };
 }
+
+export { ledSum, isMine, fcCache, forecastEngine, dayDiff, appModelAt, appContext, buildForecast, FIT, fitCache, fitModel, fitModelRaw, modelParams, calc, calcRaw, loanTotal, loanInfo, loanInfoRaw, EXP, ecats, LIVING, LIVING_SUBS, inLiving, CAT_RULES, catFromNote, LIVING_TONES, groupLiving, catColors, ecatDue, ecatPred, promoChargeFn, otherPred, monthView, planCalc, compareCalc };

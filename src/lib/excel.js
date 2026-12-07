@@ -1,28 +1,9 @@
-'use strict';
-/* Excel import and export, JSON backup and restore, baseline freezing. */
-
-// SheetJS is only needed here, so it loads the first time you use import or export.
-let xlsxLoading;
-const ensureXLSX = () => {
-  if (window.XLSX) return Promise.resolve(window.XLSX);
-  return (xlsxLoading =
-    xlsxLoading ||
-    new Promise((ok, no) => {
-      const s = document.createElement('script');
-      s.src = 'https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js';
-      s.onload = () => ok(window.XLSX);
-      s.onerror = () => no(new Error('Could not load the Excel library. Check your internet connection.'));
-      document.head.appendChild(s);
-    }));
-};
-
-// Rows as arrays, always counting columns from A even when a sheet's used range starts further right.
-const sheetRows = (X, ws) => {
-  const rg = X.utils.decode_range(ws['!ref'] || 'A1');
-  return X.utils.sheet_to_json(ws, { header: 1, raw: true, defval: null, blankrows: true, range: { s: { r: 0, c: 0 }, e: rg.e } });
-};
-const serialDate = (s) => new Date(Math.round((s - 25569) * 864e5)).toISOString().slice(0, 10);
-const isNum = (v) => typeof v === 'number' && Number.isFinite(v);
+// Excel import and export, JSON backup and restore, baseline freezing.
+import { W, D, render, setUI } from './state.js';
+import { api, run, load, saveCfg } from './actions.js';
+import { normCfg, today, GDEF } from './core.js';
+import { LIVING, catFromNote, forecastEngine, loanInfo } from './calc.js';
+import { ensureXLSX, sheetRows, serialDate, isNum } from './sheet.js';
 
 // Maps one Ledger row of the Excel model to this app's categories.
 function mapLedger(cat, me, other) {
@@ -44,7 +25,7 @@ function mapLedger(cat, me, other) {
 }
 
 // Reads the Finance_Tracker.xlsx layout. X is the SheetJS library, buf an ArrayBuffer.
-function parseWorkbook(X, buf, cfg) {
+export function parseWorkbook(X, buf, cfg) {
   const wb = X.read(buf, { type: 'array' });
   const rows = (n) => (wb.Sheets[n] ? sheetRows(X, wb.Sheets[n]) : []);
   const me = cfg.me, other = 'Other investor', GROUP = 'BDApps';
@@ -150,47 +131,21 @@ function parseWorkbook(X, buf, cfg) {
   return out;
 }
 
-// ---- import flow ---------------------------------------------------------
-let IMP = null; // parsed file waiting for confirmation
 
-const pickFile = run(async (input) => {
-  const file = input.files[0];
-  if (!file) return;
+// ---- import flow ---------------------------------------------------------
+// Reads a chosen file into the preview object shown on the Settings tab.
+export async function readImportFile(file) {
   const buf = await file.arrayBuffer();
   if (/\.json$/i.test(file.name)) {
     const j = JSON.parse(new TextDecoder().decode(buf));
     if (!j || !Array.isArray(j.daily) || !Array.isArray(j.led)) throw new Error('This does not look like a Finance Tracker backup.');
-    IMP = { json: true, daily: j.daily, led: j.led, base: j.base || [], osrc: j.osrc || [], ecat: j.ecat || [], cfg: j.cfg || {}, skipped: [], warnings: [], apps: (j.cfg && j.cfg.apps) || [] };
-  } else {
-    const X = await ensureXLSX();
-    IMP = parseWorkbook(X, buf, W.cfg);
+    return { json: true, daily: j.daily, led: j.led, base: j.base || [], osrc: j.osrc || [], ecat: j.ecat || [], cfg: j.cfg || {}, skipped: [], warnings: [], apps: (j.cfg && j.cfg.apps) || [] };
   }
-  input.value = '';
-  render();
-});
-
-function importCard() {
-  if (!IMP) return '';
-  const by = {};
-  IMP.led.forEach((r) => {
-    const k = r.cat.replace(/: .*/, '');
-    by[k] = by[k] || [0, 0];
-    by[k][0]++;
-    by[k][1] += r.amt;
-  });
-  return `<div class=c style="border-color:var(--g)"><b>Ready to import</b>
-<p>${IMP.daily.length} daily rows, ${IMP.led.length} ledger entries, ${IMP.base.length} baseline forecast rows${IMP.apps.length ? ', apps: ' + IMP.apps.map(esc).join(', ') : ''}.</p>
-<div class=w><table class=n><tr><th>Ledger type<th>Entries<th>Amount</tr>${Object.entries(by).map(([k, v]) => `<tr><td>${esc(k)}<td>${v[0]}<td>${f(v[1])}</tr>`).join('')}</table></div>
-${IMP.skipped.length ? `<small>${IMP.skipped.length} rows were left out (${[...new Set(IMP.skipped.map((s) => s.why))].map(esc).join('; ')}).</small><br>` : ''}
-${IMP.warnings.map((w) => `<p class=neg>${esc(w)}</p>`).join('')}
-<label class=ck><input type=checkbox id=imr checked> Replace everything in this workspace (untick to add to it; ledger entries would double if already imported)</label>
-<label class=ck><input type=checkbox id=imc checked> Also apply the settings from the file (apps and their people, shares, costs, loans, plan start)</label>
-<button onclick="doImport()">Import now</button> <button class=g onclick="IMP=null;render()">Cancel</button></div>`;
+  const X = await ensureXLSX();
+  return parseWorkbook(X, buf, W.cfg);
 }
 
-const doImport = run(async () => {
-  const replace = $('imr').checked, useCfg = $('imc').checked;
-  if (replace && !confirm('This replaces all daily, ledger and baseline data in "' + W.name + '". Continue?')) return;
+export async function runImport(IMP, replace, useCfg) {
   const CH = 1500, steps = Math.max(1, Math.ceil(Math.max(IMP.daily.length, IMP.led.length, IMP.base.length) / CH));
   for (let i = 0; i < steps; i++) {
     const sl = (a) => a.slice(i * CH, (i + 1) * CH);
@@ -211,14 +166,12 @@ const doImport = run(async () => {
     await saveCfg(patch);
     W.cfg = normCfg(W.cfg);
   }
-  IMP = null;
   await load();
-  tab = 'dash';
-  render();
-});
+  setUI({ tab: 'dash' });
+}
 
 // ---- export and backup -----------------------------------------------------
-const download = (name, blob) => {
+export const download = (name, blob) => {
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
   a.download = name;
@@ -227,8 +180,9 @@ const download = (name, blob) => {
   a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 2000);
 };
-const exportJson = () => download(`finance-backup-${today()}.json`, new Blob([JSON.stringify({ name: W.name, cfg: W.cfg, daily: D.daily, led: D.led, base: D.base, osrc: D.osrc, ecat: D.ecat })], { type: 'application/json' }));
-const exportXlsx = run(async () => {
+export const saveWorkbook = (X, wb, name) => download(name, new Blob([X.write(wb, { type: 'array', bookType: 'xlsx' })], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+export const exportJson = () => download(`finance-backup-${today()}.json`, new Blob([JSON.stringify({ name: W.name, cfg: W.cfg, daily: D.daily, led: D.led, base: D.base, osrc: D.osrc, ecat: D.ecat })], { type: 'application/json' }));
+export const exportXlsx = run(async () => {
   const X = await ensureXLSX(), wb = X.utils.book_new(), sheet = (n, rows) => X.utils.book_append_sheet(wb, X.utils.json_to_sheet(rows), n);
   sheet('Daily', D.daily.slice().sort((a, b) => (a.d < b.d ? -1 : 1)).map((r) => ({ Date: r.d, App: r.app, Revenue: r.rev, 'Web promo': r.web, 'Push promo': r.push })));
   sheet('Ledger', D.led.slice().reverse().map((r) => ({ Date: r.d, Category: r.cat, Amount: r.amt, Note: r.note, Party: r.party })));
@@ -236,11 +190,11 @@ const exportXlsx = run(async () => {
   sheet('Other earning sources', (D.osrc || []).map((s) => ({ Source: s.name, 'Expected a month': s.monthly, From: s.from_m, To: s.to_m })));
   sheet('Expense categories', (D.ecat || []).map((e) => ({ Category: e.name, 'Budget a month': e.monthly, 'Every N months': e.every_n, 'First month': e.start_m })));
   sheet('Baseline', D.base.slice().sort((a, b) => (a.d < b.d ? -1 : 1)).map((r) => ({ Date: r.d, App: r.app, Revenue: r.rev })));
-  X.writeFile(wb, `finance-tracker-${today()}.xlsx`);
+  saveWorkbook(X, wb, `finance-tracker-${today()}.xlsx`);
 });
 
 // Saves today's forecast (per app, per day) as the baseline that later Actual numbers are compared with.
-const freezeBase = run(async () => {
+export const freezeBase = run(async () => {
   const E = forecastEngine(true), fa = E.fa, rows = [];
   for (const a of Object.keys(fa)) for (const [d, v] of Object.entries(fa[a])) if (d > E.lastBy[a]) rows.push({ d, app: a, rev: Math.round(v * 100) / 100 });
   if (!rows.length) throw new Error('Enter some real daily revenue first, so there is a forecast to save.');

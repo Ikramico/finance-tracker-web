@@ -7,7 +7,7 @@
 - Cost almost nothing to run and need no server to look after.
 
 ## Shape of the system
-Browser (plain JavaScript, no build step) -> one Express function on Vercel (`api/index.js`) -> Neon Postgres.
+Browser (React + Vite) -> one Express function on Vercel (`api/index.js`) -> Neon Postgres.
 The browser does all calculation (forecast, earning split, loans, plan, agency totals). The server stores rows and enforces who may see them.
 Why: one user group, small data (a few thousand rows), and calculations that change often. Keeping them in the browser means a formula change is a file change, not a migration.
 

@@ -1,0 +1,163 @@
+import { useState } from 'react';
+import { D, W, ui, setUI } from '../lib/state.js';
+import { api, run, load, delL, toast } from '../lib/actions.js';
+import { f, bdt, sum, mo, today, nextM, mlabel, monthDays, pct } from '../lib/core.js';
+import { PAL } from '../lib/theme.js';
+import { LIVING, ecats, inLiving, groupLiving, catColors, ecatPred, monthView, EXP } from '../lib/calc.js';
+import { expRows, catName, livingStray } from '../lib/ledger.js';
+import { editRow } from '../lib/nav.js';
+import ChartBox from '../components/ChartBox.jsx';
+import { Tile, Paged, LR } from '../components/ui.jsx';
+import { ExpForm, PassCard } from '../components/Forms.jsx';
+
+// Expense: money out. Each entry has one category; the categories (with a monthly budget) are managed here.
+
+// ---- categories and budgets ------------------------------------------------------------
+function CatRow({ x }) {
+  const [s, setS] = useState({ n: x.name, m: x.monthly || 0, e: x.every_n || 1 });
+  const u = (k) => (e) => setS((o) => ({ ...o, [k]: e.target.value }));
+  const save = run(async () => {
+    const name = s.n.trim();
+    if (!name) throw new Error('Give the category a name.');
+    await api('POST', `/ws/${W.id}/ecat`, { id: x.id, name, monthly: +s.m || 0, every_n: Math.max(1, +s.e || 1), start_m: x.start_m });
+    await load();
+    toast('Saved');
+  });
+  const del = run(async () => {
+    const n = expRows().filter((r) => catName(r) === x.name).length;
+    if (!confirm(`Delete “${x.name}”?` + (n ? ` Its ${n} entries move to Other.` : ''))) return;
+    await api('DELETE', `/ws/${W.id}/ecat/${x.id}`);
+    await load();
+    toast('Deleted');
+  });
+  return (
+    <div className="bgt">
+      <input value={s.n} onChange={u('n')} />
+      <input type="number" step="any" value={s.m} onChange={u('m')} />
+      <input type="number" min="1" value={s.e} onChange={u('e')} />
+      <span style={{ whiteSpace: 'nowrap' }}><button className="g" onClick={save}>Save</button> <button className="d" onClick={del}>×</button></span>
+    </div>
+  );
+}
+
+function Categories({ cats }) {
+  const [s, setS] = useState({ n: '', m: '', e: 1 });
+  const u = (k) => (e) => setS((o) => ({ ...o, [k]: e.target.value }));
+  const add = run(async () => {
+    const name = s.n.trim();
+    if (!name) throw new Error('Give the new category a name.');
+    await api('POST', `/ws/${W.id}/ecat`, { name, monthly: +s.m || 0, every_n: Math.max(1, +s.e || 1) });
+    await load();
+    setS({ n: '', m: '', e: 1 });
+    toast('Category added');
+  });
+  return (
+    <div className="c w"><b>Categories and monthly budgets</b>
+      <p><small>The budget is what the plan uses for a month that has no entries in that category. “Every” repeats it every N months (a tour every 3 months). Renaming a category renames its entries; deleting one moves them to Other.</small></p>
+      <div className="bgt" style={{ color: 'var(--mute)', fontSize: 12.5 }}><span>Category</span><span>Budget a month</span><span>Every (months)</span><span></span></div>
+      {cats.map((x) => <CatRow key={x.id + ':' + x.name} x={x} />)}
+      <div className="bgt">
+        <input placeholder="New category" value={s.n} onChange={u('n')} />
+        <input type="number" step="any" placeholder="Budget" value={s.m} onChange={u('m')} />
+        <input type="number" min="1" value={s.e} onChange={u('e')} />
+        <button onClick={add}>Add</button>
+      </div>
+      <small>Total of all budgets: {f(sum(cats, (x) => x.monthly))} (counting each as if due every month).</small>
+    </div>
+  );
+}
+
+// Entries sitting in "Living, not itemised" whose note points to a category of its own (fish -> Groceries, bill -> Rent & utilities).
+const sortLiving = run(async () => {
+  const L = livingStray();
+  if (!L.length) return;
+  if (!confirm(`Move ${L.length} entries out of "Living, not itemised" into the category their note points to? Amounts, dates and notes stay the same.`)) return;
+  for (const { r, to } of L) await api('PUT', `/ws/${W.id}/led/${r.id}`, { d: r.d, cat: EXP + to, amt: r.amt, note: r.note });
+  await load();
+  toast(L.length + ' moved');
+});
+
+export default function Expense() {
+  const xf = ui.xf, cm = mo(today()), ps = W.cfg.planStart || cm, sel = xf.m && xf.m !== 'all' ? xf.m : cm, cats = ecats();
+  const mv = monthView(sel), spent = sum(expRows(sel), (r) => r.amt), budget = mv.predExp - mv.promo;
+  const days = sel === cm ? +today().slice(8) : monthDays(sel);
+  const months = [...new Set([cm, ...expRows().map((r) => mo(r.d))])].sort().reverse();
+  const q = xf.q.trim().toLowerCase();
+  const shown = expRows(xf.m === 'all' ? '' : sel).filter((r) => (!xf.c || (xf.c === 'Living' ? inLiving(catName(r)) : catName(r) === xf.c)) && (!q || (r.note || '').toLowerCase().includes(q)));
+  const e = ui.editX && D.led.find((r) => r.id === ui.editX);
+  const nStray = livingStray().length;
+  const setX = (patch) => setUI({ xf: { ...xf, ...patch } });
+
+  // charts
+  const by = {};
+  expRows(sel).forEach((r) => (by[catName(r)] = (by[catName(r)] || 0) + r.amt));
+  const ent = groupLiving(Object.entries(by).sort((a, b) => b[1] - a[1]));
+  const ms = [...Array(6)].map((_, i) => nextM(sel, i - 5));
+
+  return (
+    <>
+      <div className="stats">
+        <Tile l={'Spent in ' + mlabel(sel)} v={spent} s="recorded expenses" />
+        <Tile l={'Budget for ' + mlabel(sel)} v={budget} s={cats.length ? 'sum of category budgets due' : 'set budgets below'} ratio={budget > 0 ? spent / budget : null} />
+        <Tile l={budget - spent >= 0 ? 'Left in budget' : 'Over budget'} v={budget - spent} s={budget ? pct(spent / budget) + ' used' : ''} />
+        <Tile l="Per day" v={days ? spent / days : 0} s="average so far" />
+      </div>
+      {nStray ? <div className="note">{nStray} entr{nStray > 1 ? 'ies are' : 'y is'} in “Living, not itemised” but {nStray > 1 ? 'have' : 'has'} a category of its own by the note (like Groceries or Rent & utilities). <button onClick={sortLiving}>Move {nStray > 1 ? 'them' : 'it'}</button></div> : null}
+      <div className="side2">
+        <div>
+          <div className="c"><b>{e ? 'Edit expense' : 'Add expense'}</b><ExpForm key={'x' + (ui.editX || '') + ui.fk} p="x" e={e || null} /></div>
+          <PassCard />
+        </div>
+        <div>
+          <div className="cols">
+            <div className="c">
+              <div className="hd"><b>Where it went</b>
+                <select value={sel} onChange={(x) => setX({ m: x.target.value, c: '' })}>{months.map((m) => <option key={m} value={m}>{mlabel(m)}</option>)}</select>
+              </div>
+              <ChartBox type="doughnut" options={{ cutout: '62%' }} pick={(p) => setX({ c: xf.c === p.label ? '' : p.label })}
+                data={{ labels: ent.map((x) => x[0]), datasets: [{ data: ent.map((x) => x[1]), backgroundColor: catColors(ent.map((x) => x[0])), borderWidth: 0 }] }} />
+              <small>Tap a slice to filter the list.</small>
+            </div>
+            <div className="c"><b>Budget and spending</b>
+              <ChartBox type="bar" pick={(p) => setX({ m: p.label, c: '' })} data={{ labels: ms, datasets: [
+                { label: 'Predicted', data: ms.map((m) => sum(ecats(), (c) => ecatPred(c, m, ps))), backgroundColor: PAL[2], borderRadius: 4 },
+                { label: 'Actual', data: ms.map((m) => sum(expRows(m), (r) => r.amt)), backgroundColor: PAL[4], borderRadius: 4 }] }} />
+              <small>Tap a bar to open that month.</small>
+            </div>
+          </div>
+          <div className="c w">
+            <div className="hd"><b>Expenses</b>
+              <span>
+                <select value={xf.m === 'all' ? 'all' : sel} onChange={(x) => setX({ m: x.target.value })}>
+                  <option value="all">All months</option>
+                  {months.map((m) => <option key={m} value={m}>{mlabel(m)}</option>)}
+                </select>
+                <select value={xf.c} onChange={(x) => setX({ c: x.target.value })}>
+                  <option value="">All categories</option>
+                  <option value="Living">Living (all lines)</option>
+                  {cats.map((x) => <option key={x.id}>{x.name}</option>)}
+                </select>
+                <SearchBox value={xf.q} onCommit={(v) => setX({ q: v })} />
+              </span>
+            </div>
+            <small>{shown.length} entries, total {f(sum(shown, (r) => r.amt))}</small>
+            <Paged id="exp" rows={shown} empty={<p>No expenses for this filter.</p>}>
+              {(r) => (
+                <LR key={r.id} pill={catName(r)} title={r.note} small={r.d + (D.agl.some((x) => x.src == r.id) ? ' · in the Agency book' : '')} amt={r.amt}>
+                  <button className="g" onClick={() => editRow('editX', r.id)}>Edit</button> <button className="d" onClick={() => delL(r.id)}>Delete</button>
+                </LR>
+              )}
+            </Paged>
+          </div>
+          <Categories cats={cats} />
+        </div>
+      </div>
+    </>
+  );
+}
+
+// Search applies when you leave the box or press Enter, like the old page did on change.
+function SearchBox({ value, onCommit }) {
+  const [v, setV] = useState(value);
+  return <input placeholder="Search" value={v} style={{ width: 130 }} onChange={(e) => setV(e.target.value)} onBlur={() => v !== value && onCommit(v)} onKeyDown={(e) => e.key === 'Enter' && onCommit(v)} />;
+}
