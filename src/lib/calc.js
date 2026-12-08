@@ -1,6 +1,7 @@
 import { W, D, CK, groupNames, grpOf } from './state.js';
 import { f, sum, mo, add, nextM, monthsBetween, monthDays, today } from './core.js';
 import { PAL } from './theme.js';
+import { limits, horizonEnd } from './plan.js';
 /* Calculation engine: forecast, earning split, cash, loans and the monthly plan. */
 
 const ledSum = (fn) => sum(D.led.filter(fn), (r) => r.amt);
@@ -89,7 +90,7 @@ function buildForecast(noPromo) {
     }
     // Saved baselines keep your own numbers; otherwise the parameters follow the data (see fitModel).
     const P = noPromo ? manual : modelParams(a), { level, boost, factor } = appModelAt(ctx, P, last, noPromo);
-    const from = B0 ? first : add(last, 1), to = add(last, B0 ? Math.max(150, bEnd > last ? dayDiff(bEnd, last) : 0) : 150);
+    const from = B0 ? first : add(last, 1), to = add(last, B0 ? Math.max(limits().daysAhead, bEnd > last ? dayDiff(bEnd, last) : 0) : limits().daysAhead);
     fa[a] = {};
     for (let t = from; t <= to; t = add(t, 1)) {
       if (actual.has(t)) continue;
@@ -390,7 +391,7 @@ function monthView(m) {
 // otherwise the forecast. Answers: can the cash cover the loans?
 function planCalc() {
   const c = W.cfg, k = calc(), li = loanInfo(), cm = mo(today()), me = c.me;
-  const start = c.planStart || cm, N = Math.max(1, +c.planMonths || 13), known = new Set(ecats().map((e) => e.name));
+  const start = c.planStart || cm, N = Math.max(1, Math.min(+c.planMonths || 13, monthsBetween(c.planStart || cm, horizonEnd()) + 1)), known = new Set(ecats().map((e) => e.name));
   const promoCh = promoChargeFn();
   const months = [];
   let run = +c.open || 0, low = Infinity, firstNeg = null;
@@ -417,7 +418,7 @@ function planCalc() {
     const expTotal = sum(Object.values(exp), (x) => x) + promoCharge;
     const mv = monthView(m);
     // This month: what you paid so far, or the instalment still due if that is more (cash cannot go below zero).
-    const loans = m < cm ? act('Loan repayment') : m === cm ? Math.max(act('Loan repayment'), mv.predLoans) : sum(li, (x) => x.sch[m] || 0);
+    const loans = m < cm ? act('Loan repayment') : m === cm ? Math.max(act('Loan repayment'), sum(li, (x) => x.sch[m] || 0)) : sum(li, (x) => x.sch[m] || 0);
     const own = act('Invest: ' + me);
     const moneyOut = expTotal + loans + own, left = moneyIn - moneyOut;
     run += left;

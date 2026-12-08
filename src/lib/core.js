@@ -53,7 +53,7 @@ export const normCfg = (cfg) => {
   c.apps = c.apps.slice();
   if (!c.groups || !Object.keys(c.groups).length) {
     // Older workspaces had one set of people for every app: turn that into a single group.
-    c.groups = { Main: { share: c.share ?? GDEF.share, lag: c.lag ?? GDEF.lag, pool: c.pool ?? GDEF.pool, investors: (c.investors || []).slice(), partners: (c.partners || []).map((p) => p.slice()) } };
+    c.groups = { 'My investments': { share: c.share ?? GDEF.share, lag: c.lag ?? GDEF.lag, pool: c.pool ?? GDEF.pool, investors: (c.investors || []).length ? c.investors.slice() : [c.me], partners: (c.partners || []).length ? c.partners.map((p) => p.slice()) : [[c.me, 100]] } };
   }
   const names = Object.keys(c.groups);
   for (const g of names) c.groups[g] = { ...GDEF, ...c.groups[g] };
@@ -61,8 +61,9 @@ export const normCfg = (cfg) => {
   for (const a of c.apps) if (!c.groups[c.appGroup[a]]) c.appGroup[a] = names[0];
   return c;
 };
-// The workspace config for a brand new account: your BDApps setup as one group.
-export const starterCfg = () => ({
-  me: TPL.me, apps: TPL.apps, groups: { BDApps: { share: TPL.share, lag: TPL.lag, pool: TPL.pool, investors: TPL.investors, partners: TPL.partners } },
-  appGroup: Object.fromEntries(TPL.apps.map((a) => [a, 'BDApps'])),
+// The workspace config for a brand new account: just you, with one place to record investments, returns and earning.
+// Nothing here is specific to any business; apps, loans and other sources are added from the app.
+export const starterCfg = (me) => ({
+  me: me || 'Me', apps: [], appGroup: {},
+  groups: { 'My investments': { share: GDEF.share, lag: GDEF.lag, pool: GDEF.pool, investors: [me || 'Me'], partners: [[me || 'Me', 100]] } },
 });

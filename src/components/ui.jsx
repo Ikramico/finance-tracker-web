@@ -1,4 +1,5 @@
 import { f, bdt, pct } from '../lib/core.js';
+import { isPro, limits } from '../lib/plan.js';
 import { ui, render } from '../lib/state.js';
 
 // A big number with a caption, and an optional bar for actual / predicted.
@@ -78,3 +79,10 @@ export const LR = ({ pill, title, small, amt, children }) => (
 );
 
 export const Neg = ({ v, children }) => <td className={v < 0 ? 'neg' : ''}>{children}</td>;
+
+// Shown where the free plan stops: the horizon and what Pro adds. Billing is not switched on yet.
+export const ProNote = ({ what }) => (isPro() ? null : (
+  <div className="note" style={{ marginTop: 12 }}>
+    <b>Free plan: {limits().months} months ahead.</b> <small>{what || 'Pro predicts up to 12 months and gives expense suggestions.'} Pro subscriptions open soon.</small>
+  </div>
+));

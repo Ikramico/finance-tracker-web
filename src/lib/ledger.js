@@ -1,6 +1,7 @@
 // Pure helpers that read the ledger: expense, earning, loan and BDApps rows.
 import { D, W, grpOf, groupNames } from './state.js';
 import { sum, mo, nextM, today } from './core.js';
+import { horizonEnd } from './plan.js';
 import { EXP, ecats, CAT_RULES, catFromNote, LIVING, calc, ledSum, otherPred } from './calc.js';
 
 const expRows = (m) => D.led.filter((r) => r.cat.startsWith(EXP) && (!m || mo(r.d) === m));
@@ -74,7 +75,7 @@ function ivModel(groups, me) {
     const first = invMonths[0] || (t.rows[0] && t.rows[0].m);
     if (!first) continue;
     const revEnd = t.rows.filter((r) => r.earn > 0 || r.gross > 0).map((r) => r.m).sort().pop() || first;
-    const end = [revEnd, lastAct, invMonths[invMonths.length - 1]].filter(Boolean).sort().pop();
+    const hz = horizonEnd(), end0 = [revEnd, lastAct, invMonths[invMonths.length - 1]].filter(Boolean).sort().pop(), end = end0 > hz && hz >= (lastAct || first) ? hz : end0;
     const pp = sum(gc.partners.length ? gc.partners : [[you, 100]], (p) => +p[1] || 0) || 1, mp = (gc.partners.length ? gc.partners : [[you, 100]]).find((p) => p[0] === you);
     const myFrac = t.tot && t.iv[you] ? t.iv[you].o / t.tot : 0, myProfit = mp ? (+mp[1] || 0) / pp : 0;
     let out = 0, cI = 0, cR = 0, cP = 0, synced = false;

@@ -1,5 +1,6 @@
 import { Fragment, useEffect } from 'react';
-import { T, W, ui, useStore, logout } from './lib/state.js';
+import { T, W, ME, ui, useStore, logout } from './lib/state.js';
+import { limits } from './lib/plan.js';
 import { boot } from './lib/actions.js';
 import { go, openAdd, closeAdd } from './lib/nav.js';
 import Auth from './views/Auth.jsx';
@@ -23,7 +24,7 @@ const IC = {
   agency: '<rect x="2" y="7" width="20" height="14" rx="2" /><path d="M16 7V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v2"/>',
   set: '<path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/>',
 };
-const TABS = [['dash', 'Dashboard', Dashboard], ['other', 'Earning', Earning], ['exp', 'Expense', Expense], ['loans', 'Loans', Loans], ['bd', 'BDApps', BDApps], ['plan', 'Plan', Plan], ['agency', 'Agency', Agency], ['set', 'Settings', Settings]];
+const TABS = [['dash', 'Dashboard', Dashboard], ['other', 'Earning', Earning], ['exp', 'Expense', Expense], ['loans', 'Loans', Loans], ['bd', 'Investments', BDApps], ['plan', 'Plan', Plan], ['agency', 'Agency', Agency], ['set', 'Settings', Settings]];
 
 export default function App() {
   useStore(); // redraw whenever the shared state changes
@@ -49,6 +50,7 @@ export default function App() {
             </button>
           </Fragment>
         ))}
+        <button className="nb" onClick={() => go('set')} title="Your plan"><svg viewBox="0 0 24 24"><path d="M12 2l3 7 7 .6-5.3 4.8 1.6 7-6.3-3.8L5.7 21.4l1.6-7L2 9.6 9 9z" /></svg><span>{limits().name} plan · {ME.u}</span></button>
         <button className="nb out" onClick={logout}>
           <svg viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9" /></svg><span>Log out</span>
         </button>

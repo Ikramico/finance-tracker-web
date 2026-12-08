@@ -62,7 +62,30 @@ The server creates and fills its tables on the first request, so deploying is en
 - `lib/core.js` helpers and workspace defaults; `lib/state.js` shared state and the `useStore` hook; `lib/actions.js` API client, load/save.
 - `lib/calc.js` forecast, earning split, loans, plan (unchanged logic); `lib/agency.js`, `lib/excel.js`, `lib/sheet.js` Excel and agency logic; `lib/ledger.js` ledger helpers.
 - `views/` one component per tab; `components/` charts, forms, shared pieces.
-- Database and API are unchanged: the `sql/` files and `api/index.js` are the same as before.
+- Database setup is in `sql/`; the API creates and updates required tables on startup.
+
+## Sharing
+
+- **Shared groups.** On Investments › Groups & apps, a group (its apps, daily revenue, forecast settings, investors, partners and money entries) has a **Share this group** button. Sharing moves the group's data into a shared group you own; your cash, expenses, loans and other income stay private.
+- Invite by **username** (they already have an account) or by a one-time **invite code** (entered at sign-up or Settings › Join). Each person gets a *name in the group* (so their money is counted as theirs) and a role: **Can add and change** or **Can only view**. Only the owner changes percentages, apps, members and forecast settings.
+- Everyone sees the same forecast, investments, returns and payments, and who added each entry. A partner's own cash plan counts only their own rows.
+- **Agency books** work the same way: add a founder by username, or make an invite code.
+- Migration `sql/005_sharing_and_plans.sql` adds this (the API also applies it by itself on start).
+
+## Plans (billing comes later)
+
+| | Free | Pro |
+|---|---|---|
+| Predicts ahead | 4 months | 12 months |
+| Expense suggestions | no | yes |
+| Sharing | yes | yes |
+
+Limits live in `src/lib/plan.js`. Until billing exists, set a plan by hand in the database:
+
+    update users set plan = 'pro' where u = 'someone';
+    update users set plan = 'pro', plan_until = (extract(epoch from now() + interval '30 days') * 1000)::bigint where u = 'someone';
+
+or call `POST /api/admin/plan` with header `x-admin-key: <ADMIN_KEY>` and body `{"u": "someone", "plan": "pro", "days": 30}`. Optional env vars: `ADMIN_KEY`, `ALLOW_REGISTER=0` (close sign-up).
 
 ## Android APK (optional)
 

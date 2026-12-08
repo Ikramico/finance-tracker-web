@@ -4,6 +4,7 @@ import { f, mo, today, pct } from '../lib/core.js';
 import { PAL } from '../lib/theme.js';
 import { planCalc, compareCalc, ecats, inLiving, LIVING, LIVING_SUBS } from '../lib/calc.js';
 import ChartBox from '../components/ChartBox.jsx';
+import { ProNote } from '../components/ui.jsx';
 
 // Monthly plan (can the cash cover the loans?) and predicted vs actual.
 export default function Plan() {
@@ -34,6 +35,7 @@ export default function Plan() {
         <h2>{p.verdict}</h2>
         <small>Predicted is the forecast and your category budgets. Actual is what you recorded. Months up to now use the actual numbers for the balance, later months use the forecast. Investment return is your own money coming back: money in, not earning. Change the start month and number of months in Settings.</small>
       </div>
+      <ProNote what="Pro extends the plan to 12 months." />
       <div className="c"><b>Cash balance by month</b>
         <ChartBox type="bar" options={{ plugins: { legend: { display: false } } }} data={{ labels: p.months.map((x) => x.m), datasets: [{ label: 'Cash balance', data: p.months.map((x) => x.run), backgroundColor: p.months.map((x) => (x.run < 0 ? PAL[4] : PAL[0])), borderRadius: 4 }] }} />
         <small>Tap a month for its details below.</small>

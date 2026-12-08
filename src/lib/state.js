@@ -9,12 +9,16 @@ export let WS = [];
 export let W = null; // the workspace in use
 export let D = { daily: [], led: [], base: [], agl: [], osrc: [], ecat: [] };
 export let CK = {}; // results of calc() and loanInfo(), kept until the data changes or the screen is drawn again
+export let ME = { u: '', plan: 'free', planUntil: null }; // the signed-in account
+export let SHARED = []; // shared groups as the server sent them (names as stored, before they are shown with your own name)
 export const AG = { id: null, name: '', cfg: null, tx: [], emp: [], members: [], mine: false, books: [] };
 
 export const setT = (v) => { T = v; };
 export const setWS = (v) => { WS = v; };
 export const setW = (v) => { W = v; };
 export const setD = (v) => { D = v; };
+export const setME = (v) => { ME = v; };
+export const setShared = (v) => { SHARED = v; };
 
 // Screen state: which tab, which row is being edited, filters. Changing it redraws the app.
 export const ui = {
@@ -43,6 +47,8 @@ export const useStore = () => useSyncExternalStore((cb) => (subs.add(cb), () => 
 export function logout() {
   T = null;
   W = null;
+  SHARED = [];
+  ME = { u: '', plan: 'free', planUntil: null };
   delete ls.t;
   render();
 }

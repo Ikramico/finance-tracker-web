@@ -13,22 +13,35 @@ import { OtherChart } from './Earning.jsx';
 
 // Main dashboard, in this order: this month (predicted and actual earning and expense), the plan, BDApps,
 // other earning, then cash, spending and loans. BDApps and the Agency are parts of the picture, not the whole of it.
-export default function Dashboard() {
-  if (!D.daily.length && !D.led.length) {
-    return (
-      <div className="c">
-        <h3>Start here</h3>
-        <p>Nothing is recorded yet. Add your first earning or expense, or bring in your Excel file.</p>
-        <button onClick={() => go('other')}>Add earning</button> <button className="g" onClick={() => go('exp')}>Add expense</button> <button className="g" onClick={() => goBd('daily')}>Enter app revenue</button> <button className="g" onClick={() => go('set')}>Import from Excel</button>
+// First screen of a new account: three steps, each one opens the place where it is done.
+function Welcome() {
+  const steps = [
+    ['Record an investment', 'Money you put into something, and what it pays back or earns for you.', () => goBd('money'), 'Add investment'],
+    ['Add your earning sources', 'A job, freelance, a shop: the amount you expect each month. This is what the plan predicts from.', () => go('other'), 'Add a source'],
+    ['Check your budgets', 'Rent, food, transport and more already have starter categories. Set what you plan to spend.', () => go('exp'), 'Open expenses'],
+  ];
+  return (
+    <>
+      <div className="hero"><h2>Welcome. Let’s set up your plan.</h2><small>Record a little, and the plan predicts your cash for the next 4 months. Nothing here is shared unless you share it.</small></div>
+      <div className="cols">
+        {steps.map(([t, d, fn, b], i) => <div className="c" key={t}><b>{i + 1}. {t}</b><p><small>{d}</small></p><button onClick={fn}>{b}</button></div>)}
       </div>
-    );
-  }
+      <div className="c"><b>Already tracking in a spreadsheet, or got an invite?</b>
+        <p><small>Bring in a Finance Tracker Excel file or a backup, or join a group or Agency book a partner shared with you.</small></p>
+        <button className="g" onClick={() => go('set')}>Import or join</button> <button className="g" onClick={() => goBd('apps')}>I run apps (BDApps and others)</button>
+      </div>
+    </>
+  );
+}
+
+export default function Dashboard() {
+  if (!D.daily.length && !D.led.length) return <Welcome />;
   const cm = mo(today());
   return (
     <>
       <ThisMonth cm={cm} />
       <Twelve />
-      <SH title="BDApps" sub="App revenue, your share and the investors behind the apps."><button className="g" onClick={() => goBd('over')}>Open BDApps</button></SH>
+      <SH title="Investments and apps" sub="Your investments, what comes back, and the apps and partners behind them."><button className="g" onClick={() => goBd('over')}>Open Investments</button></SH>
       <BdSummary />
       <OtherSection cm={cm} />
       <CashSection />
@@ -59,8 +72,8 @@ function ThisMonth({ cm }) {
     <>
       <SH title={monthTitle(cm)} sub="Predicted comes from the forecast and your budgets. Actual is what you have recorded so far." />
       <div className="stats">
-        <Tile l="Cash in hand" v={k.cash} s={cash} />
-        <PA l="Investment return" p={v.predRet} a={v.actRet} extra={'still to recover ' + bdt(k.outstanding)} />
+        <Tile l="Cash in hand" v={k.cash} s={cash + ' · in ' + bdt(k.cin) + ', out ' + bdt(k.cout) + (W.cfg.cashFrom ? ' since ' + W.cfg.cashFrom : '')} />
+        <PA l="My investment return" p={v.predRet} a={v.actRet} extra={'my part still to recover ' + bdt(k.myOut)} />
         <PA l="Earning from BDApps" p={v.predApps} a={v.actApps} />
         <PA l="Earning from other sources" p={v.predOther} a={v.actOther} />
         <PA l="Expense" p={v.predExp} a={v.actExp} out />
@@ -132,7 +145,7 @@ function Twelve() {
         <Tile l="Lowest balance in plan" v={pl.low} s={mlabel(pl.months.find((x) => x.run === low).m)} />
         <Tile l="Loans still owed" v={sum(li, (x) => x.owed)} s="all loans" />
         <Tile l="Loan instalments next month" v={sum(li, (x) => x.sch[nextM(cm, 1)] || 0)} s={mlabel(nextM(cm, 1))} />
-        <Tile l="Still to recover" v={k.outstanding} s="investment return, all investors" />
+        <Tile l="My investment to recover" v={k.myOut} s={'other investors: ' + bdt(k.otherOut)} />
       </div>
       <div className="c w">
         <table className="plan pa n"><tbody>

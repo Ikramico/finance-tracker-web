@@ -8,6 +8,8 @@ import { expRows, catName, livingStray } from '../lib/ledger.js';
 import { editRow } from '../lib/nav.js';
 import ChartBox from '../components/ChartBox.jsx';
 import { Tile, Paged, LR } from '../components/ui.jsx';
+import { isPro } from '../lib/plan.js';
+import { expenseSuggestions } from '../lib/suggest.js';
 import { ExpForm, PassCard } from '../components/Forms.jsx';
 
 // Expense: money out. Each entry has one category; the categories (with a monthly budget) are managed here.
@@ -76,6 +78,35 @@ const sortLiving = run(async () => {
   await load();
   toast(L.length + ' moved');
 });
+
+// Pro: where your budgets and your real spending disagree, and what to do about it.
+const applyBudget = (cat, monthly) => run(async () => {
+  await api('POST', `/ws/${W.id}/ecat`, { id: cat.id, name: cat.name, monthly, every_n: cat.every_n || 1, start_m: cat.start_m });
+  await load();
+  toast('Budget updated');
+})();
+
+function Suggestions() {
+  if (!isPro()) {
+    return (
+      <div className="c"><b>Expense suggestions</b> <span className="tag">Pro</span>
+        <p><small>Pro compares what you budget with what you really spend, spots categories that are growing, shows the easiest savings and what it would take to keep the cash plan above zero. Pro subscriptions open soon.</small></p>
+      </div>
+    );
+  }
+  const { list, note } = expenseSuggestions();
+  return (
+    <div className="c w"><b>Expense suggestions</b> <span className="tag">Pro</span>
+      <p><small>{note}</small></p>
+      {list.length ? list.map((x, i) => (
+        <div className="lr" key={i}>
+          <div className="lt"><b>{x.title}</b><small>{x.detail}</small></div><span></span>
+          <div style={{ whiteSpace: 'nowrap' }}>{x.apply != null && x.cat ? <button className="g" onClick={() => applyBudget(x.cat, x.apply)}>{x.kind === 'cut' ? 'Set budget ' : 'Apply '}{f(x.apply)}</button> : null}</div>
+        </div>
+      )) : <p>Nothing to suggest. Your budgets match your spending.</p>}
+    </div>
+  );
+}
 
 export default function Expense() {
   const xf = ui.xf, cm = mo(today()), ps = W.cfg.planStart || cm, sel = xf.m && xf.m !== 'all' ? xf.m : cm, cats = ecats();
@@ -149,6 +180,7 @@ export default function Expense() {
               )}
             </Paged>
           </div>
+          <Suggestions />
           <Categories cats={cats} />
         </div>
       </div>

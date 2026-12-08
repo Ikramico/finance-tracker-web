@@ -22,7 +22,7 @@ select w.id, c.name,
   case when c.name = 'Travel / tour' then to_char((coalesce(nullif(w.cfg::json->>'planStart', ''), to_char(now(), 'YYYY-MM')) || '-01')::date + make_interval(months => greatest(0, coalesce((w.cfg::json->'cost'->>'tourStart')::numeric, 4)::int - 1)), 'YYYY-MM') end,
   c.pos
 from ws w cross join (values ('Rent & utilities', 1), ('Groceries', 2), ('Restaurant & snacks', 3), ('Shopping', 4), ('Transport', 5), ('Medical', 6), ('Business (agency, API, dues)', 7), ('Travel / tour', 8), ('Savings (DPS)', 9), ('Family & gifts', 10), ('Living, not itemised', 11), ('Other', 12)) as c(name, pos)
-where not exists (select 1 from ecat e where e.ws = w.id)
+where w.kind = 'personal' and not exists (select 1 from ecat e where e.ws = w.id)
 returning ws`;
 const RENAME_EXPENSES = [['Expense: Living', 'Expense: Living, not itemised'], ['Expense: Agency', 'Expense: Business (agency, API, dues)'], ['Expense: Tour', 'Expense: Travel / tour'], ['Expense: DPS', 'Expense: Savings (DPS)']];
 
@@ -44,10 +44,20 @@ const init = () =>
     // 002_other_earning.sql
     await Q('create table if not exists osrc(id serial primary key, ws int not null, name text not null, monthly double precision default 0, from_m text, to_m text, unique (ws, name))');
     await Q('create index if not exists led_ws_cat_d on led(ws, cat, d)');
+    // 005_sharing_and_plans.sql
+    await Q("alter table ws add column if not exists kind text not null default 'personal'");
+    await Q("create table if not exists ws_m(ws int not null, uid int not null, who text not null, role text not null default 'editor', primary key (ws, uid))");
+    await Q('create index if not exists ws_m_uid on ws_m(uid)');
+    await Q('alter table led add column if not exists added_by text');
+    await Q('alter table daily add column if not exists added_by text');
+    await Q("create table if not exists invite(code text primary key, kind text not null, target int not null, who text, role text default 'editor', by_uid int, created bigint, used_by int)");
+    await Q("alter table users add column if not exists plan text not null default 'free'");
+    await Q('alter table users add column if not exists plan_until bigint');
+    await Q('alter table users add column if not exists created bigint');
     // 003_expense_categories.sql
     await Q('create table if not exists ecat(id serial primary key, ws int not null, name text not null, monthly double precision default 0, every_n int default 1, start_m text, pos int default 0, unique (ws, name))');
     // Workspaces that have no categories yet: move old expense names to the new ones, clear the people tag, then add the categories.
-    const fresh = (await Q('select id from ws w where not exists (select 1 from ecat e where e.ws = w.id)')).map((r) => r.id);
+    const fresh = (await Q("select id from ws w where w.kind = 'personal' and not exists (select 1 from ecat e where e.ws = w.id)")).map((r) => r.id);
     if (fresh.length) {
       for (const [a, b] of RENAME_EXPENSES) await Q('update led set cat = $1 where cat = $2 and ws = any($3::int[])', [b, a, fresh]);
       await Q("update led set grp = null where cat like 'Expense:%' and grp is not null and ws = any($1::int[])", [fresh]);
@@ -113,12 +123,22 @@ app.post('/api/register', wrap(async (req, res) => {
   if (process.env.ALLOW_REGISTER === '0') return fail(res, 403, 'Sign-up is closed on this server');
   const { u, pw, sq, sa } = req.body;
   if (!u || !pw || pw.length < 8 || !sq || !sa) return fail(res, 400, 'Username, password (8+ characters), security question and answer are required');
+  if (!/^[a-z0-9._-]{3,30}$/.test(norm(u))) return fail(res, 400, 'Username: 3 to 30 letters, numbers, dot, dash or underscore');
+  let x;
   try {
-    const [x] = await Q('insert into users(u, pw, q, a) values($1, $2, $3, $4) returning id', [norm(u), hash(pw), sq, hash(norm(sa))]);
-    res.json({ token: token(x.id) });
+    [x] = await Q('insert into users(u, pw, q, a, created) values($1, $2, $3, $4, $5) returning id', [norm(u), hash(pw), sq, hash(norm(sa)), Date.now()]);
   } catch {
-    fail(res, 400, 'Username already taken');
+    return fail(res, 400, 'Username already taken');
   }
+  let joined = null;
+  if (req.body.invite) {
+    try {
+      joined = await redeem(x.id, req.body.invite);
+    } catch {
+      /* a wrong code never blocks sign-up; they can enter it again inside the app */
+    }
+  }
+  res.json({ token: token(x.id), joined });
 }));
 
 app.post('/api/login', wrap(async (req, res) => {
@@ -146,18 +166,94 @@ app.use('/api', (req, res, next) => {
   next();
 });
 
-// Loads req.w and makes sure the workspace belongs to the caller.
-const own = wrap(async (req, res, next) => {
-  if (!/^\d+$/.test(req.params.id)) return res.sendStatus(404);
-  const [w] = await Q('select * from ws where id = $1 and uid = $2', [req.params.id, req.uid]);
-  if (!w) return res.sendStatus(404);
-  req.w = w;
-  next();
-});
+// Loads req.w and the caller's role in it: 'owner', 'editor' or 'viewer'.
+// A personal workspace belongs to one account. A group (kind = 'group') is open to the members listed in ws_m.
+const RANK = { viewer: 1, editor: 2, owner: 3 };
+const access = (need) =>
+  wrap(async (req, res, next) => {
+    if (!/^\d+$/.test(req.params.id)) return res.sendStatus(404);
+    const [w] = await Q('select w.*, m.role as mrole, m.who as mwho from ws w left join ws_m m on m.ws = w.id and m.uid = $2 where w.id = $1', [req.params.id, req.uid]);
+    if (!w) return res.sendStatus(404);
+    const role = w.kind === 'group' ? w.mrole : w.uid === req.uid ? 'owner' : null;
+    if (!role || !RANK[role]) return res.sendStatus(404);
+    if (RANK[role] < RANK[need]) return fail(res, 403, need === 'owner' ? 'Only the owner of this group can do that' : 'You can only view this group');
+    req.w = w;
+    req.role = role;
+    if (w.kind === 'group' && need !== 'viewer') req.uname = (await Q('select u from users where id = $1', [req.uid]))[0].u;
+    next();
+  });
+const own = access('owner'), edit = access('editor'), view = access('viewer');
+// Routes that only make sense for a personal workspace.
+const personal = (req, res, next) => (req.w.kind === 'group' ? fail(res, 400, 'Not available for a shared group') : next());
+
+// Plans. A plan with an end date that has passed counts as free.
+const planOf = (u) => (u.plan && u.plan !== 'free' && (!u.plan_until || +u.plan_until > Date.now()) ? u.plan : 'free');
+
+// Joins the person to whatever the invite code is for.
+const redeem = async (uid, code) => {
+  const c = String(code || '').trim().toUpperCase().replace(/\s+/g, '');
+  const [inv] = await Q('select * from invite where code = $1 and used_by is null', [c]);
+  if (!inv) throw Object.assign(new Error('bad'), { status: 400, msg: 'That invite code is not valid or was already used' });
+  if (inv.kind === 'group') {
+    const [g] = await Q("select id, name from ws where id = $1 and kind = 'group'", [inv.target]);
+    if (!g) throw Object.assign(new Error('bad'), { status: 404, msg: 'That group no longer exists' });
+    await Q("insert into ws_m(ws, uid, who, role) values($1, $2, $3, $4) on conflict(ws, uid) do nothing", [g.id, uid, inv.who || 'Partner', inv.role || 'editor']);
+    await Q('update invite set used_by = $1 where code = $2', [uid, c]);
+    return { kind: 'group', id: g.id, name: g.name };
+  }
+  const [a] = await Q('select id, name from agency where id = $1', [inv.target]);
+  if (!a) throw Object.assign(new Error('bad'), { status: 404, msg: 'That book no longer exists' });
+  await Q('insert into agency_m(agency, uid) values($1, $2) on conflict do nothing', [a.id, uid]);
+  await Q('update invite set used_by = $1 where code = $2', [uid, c]);
+  return { kind: 'agency', id: a.id, name: a.name };
+};
+const newCode = () => crypto.randomBytes(8).toString('hex').slice(0, 10).toUpperCase();
+
+// ---- the account --------------------------------------------------------
+app.get('/api/me', wrap(async (req, res) => {
+  const [u] = await Q('select u, plan, plan_until, created from users where id = $1', [req.uid]);
+  if (!u) return res.sendStatus(401);
+  res.json({ u: u.u, plan: planOf(u), planUntil: u.plan_until ? +u.plan_until : null, created: u.created ? +u.created : null });
+}));
+
+app.post('/api/join', wrap(async (req, res) => {
+  if (await tooMany('join' + req.uid)) return fail(res, 429, 'Too many attempts. Wait 15 minutes.');
+  res.json(await redeem(req.uid, req.body.code));
+}));
+
+// Setting a plan by hand until billing exists: send the header x-admin-key (the ADMIN_KEY environment variable).
+app.post('/api/admin/plan', wrap(async (req, res) => {
+  if (!process.env.ADMIN_KEY || req.headers['x-admin-key'] !== process.env.ADMIN_KEY) return res.sendStatus(404);
+  const plan = ['free', 'pro'].includes(req.body.plan) ? req.body.plan : null;
+  if (!plan) return fail(res, 400, 'plan must be free or pro');
+  const until = +req.body.days > 0 ? Date.now() + +req.body.days * 864e5 : null;
+  const r = await Q('update users set plan = $1, plan_until = $2 where u = $3 returning id', [plan, until, norm(req.body.u)]);
+  if (!r.length) return fail(res, 404, 'No such user');
+  res.json({ ok: 1 });
+}));
+
+// Delete the account and everything personal in it. Groups and agency books you own must be handed over or deleted first.
+app.delete('/api/me', wrap(async (req, res) => {
+  const [u] = await Q('select * from users where id = $1', [req.uid]);
+  if (!verify(req.body.pw || '', u.pw)) return fail(res, 401, 'Wrong password');
+  const [g] = await Q("select count(*)::int n from ws where uid = $1 and kind = 'group'", [req.uid]);
+  const [a] = await Q('select count(*)::int n from agency where owner = $1', [req.uid]);
+  if (g.n || a.n) return fail(res, 400, 'You own a shared group or Agency book. Delete it first (or ask the others to leave) so nobody loses data.');
+  const mine = (await Q("select id from ws where uid = $1 and kind = 'personal'", [req.uid])).map((x) => x.id);
+  if (mine.length) {
+    await Q('delete from agtx where src in (select id from led where ws = any($1::int[]))', [mine]);
+    for (const t of ['daily', 'led', 'base', 'osrc', 'ecat']) await Q(`delete from ${t} where ws = any($1::int[])`, [mine]);
+    await Q('delete from ws where id = any($1::int[])', [mine]);
+  }
+  await Q('delete from ws_m where uid = $1', [req.uid]);
+  await Q('delete from agency_m where uid = $1', [req.uid]);
+  await Q('delete from users where id = $1', [req.uid]);
+  res.json({ ok: 1 });
+}));
 
 // ---- workspaces ----------------------------------------------------------
 app.get('/api/ws', wrap(async (req, res) => {
-  const rows = await Q('select id, name, cfg from ws where uid = $1 order by id', [req.uid]);
+  const rows = await Q("select id, name, cfg from ws where uid = $1 and kind = 'personal' order by id", [req.uid]);
   res.json(rows.map((w) => ({ ...w, cfg: JSON.parse(w.cfg) })));
 }));
 
@@ -174,31 +270,48 @@ app.put('/api/ws/:id', own, wrap(async (req, res) => {
 
 app.delete('/api/ws/:id', own, wrap(async (req, res) => {
   await Q('delete from agtx where src in (select id from led where ws = $1)', [req.w.id]);
-  for (const t of ['daily', 'led', 'base', 'osrc', 'ecat']) await Q(`delete from ${t} where ws = $1`, [req.w.id]);
+  for (const t of ['daily', 'led', 'base', 'osrc', 'ecat', 'ws_m']) await Q(`delete from ${t} where ws = $1`, [req.w.id]);
+  if (req.w.kind === 'group') await Q("delete from invite where kind = 'group' and target = $1", [req.w.id]);
   await Q('delete from ws where id = $1', [req.w.id]);
   res.json({ ok: 1 });
 }));
 
-app.get('/api/ws/:id/data', own, wrap(async (req, res) => {
-  const id = req.w.id;
+// Data of one workspace. A personal workspace also gets every shared group the caller belongs to, so the screens can
+// show your own records and the group's together.
+const wsData = async (id) => {
   const [daily, led, base, agl, osrc, ecat] = await Promise.all([
-    Q('select d, app, rev, web, push from daily where ws = $1', [id]),
+    Q('select d, app, rev, web, push, added_by from daily where ws = $1', [id]),
     Q('select * from led where ws = $1 order by d desc, id desc', [id]),
     Q('select d, app, rev from base where ws = $1', [id]),
     Q('select a.src, a.agency, a.type, a.cat from agtx a join led l on l.id = a.src where l.ws = $1', [id]),
     Q('select id, name, monthly, from_m, to_m from osrc where ws = $1 order by id', [id]),
     Q('select id, name, monthly, every_n, start_m from ecat where ws = $1 order by pos, id', [id]),
   ]);
-  res.json({ daily, led, base, agl, osrc, ecat });
+  return { daily, led, base, agl, osrc, ecat };
+};
+app.get('/api/ws/:id/data', view, wrap(async (req, res) => {
+  const out = await wsData(req.w.id);
+  out.shared = [];
+  if (req.w.kind === 'personal') {
+    const gs = await Q("select w.id, w.name, w.cfg, w.uid as owner, m.who, m.role from ws w join ws_m m on m.ws = w.id where m.uid = $1 and w.kind = 'group' order by w.id", [req.uid]);
+    for (const g of gs) {
+      const [d, mem] = await Promise.all([
+        wsData(g.id),
+        Q('select u.u, m.who, m.role, (w.uid = m.uid) as owner from ws_m m join users u on u.id = m.uid join ws w on w.id = m.ws where m.ws = $1 order by m.uid', [g.id]),
+      ]);
+      out.shared.push({ id: g.id, name: g.name, cfg: JSON.parse(g.cfg || '{}'), role: g.role, who: g.who, mine: g.owner === req.uid, members: mem, daily: d.daily, led: d.led, base: d.base });
+    }
+  }
+  res.json(out);
 }));
 
 // ---- daily ---------------------------------------------------------------
-app.put('/api/ws/:id/daily', own, wrap(async (req, res) => {
+app.put('/api/ws/:id/daily', edit, wrap(async (req, res) => {
   const { d, app: a, rev, web, push } = req.body;
   if (!isDate(d) || !a) return fail(res, 400, 'Date and app are required');
   const v = [numOrNull(rev), numOrNull(web), numOrNull(push)];
   if (v.every((x) => x == null)) await Q('delete from daily where ws = $1 and d = $2 and app = $3', [req.w.id, d, a]);
-  else await Q('insert into daily(ws, d, app, rev, web, push) values($1, $2, $3, $4, $5, $6) on conflict(ws, d, app) do update set rev = excluded.rev, web = excluded.web, push = excluded.push', [req.w.id, d, a, ...v]);
+  else await Q('insert into daily(ws, d, app, rev, web, push, added_by) values($1, $2, $3, $4, $5, $6, $7) on conflict(ws, d, app) do update set rev = excluded.rev, web = excluded.web, push = excluded.push, added_by = excluded.added_by', [req.w.id, d, a, ...v, req.uname || null]);
   res.json({ ok: 1 });
 }));
 
@@ -219,11 +332,12 @@ const syncAgency = async (uid, ledId, row, agency) => {
   else await Q('insert into agtx(agency, d, type, cat, descr, founder, amt, note, src) values($1, $2, $3, $4, $5, $6, $7, $8, $9)', vals);
 };
 
-app.post('/api/ws/:id/led', own, wrap(async (req, res) => {
+app.post('/api/ws/:id/led', edit, wrap(async (req, res) => {
   const { d, cat, amt, note, party, kind, grp, agency } = req.body;
   if (!isDate(d) || !(+amt > 0)) return fail(res, 400, 'Date and a positive amount are required');
   const insert = 'insert into led(ws, d, cat, amt, note, party, link, grp) values';
   if (kind === 'agency') {
+    if (req.w.kind === 'group') return fail(res, 400, 'Not available for a shared group');
     // Client money passed straight to the agency: two linked entries, your cash does not change.
     const link = crypto.randomBytes(6).toString('hex');
     const ids = await Q(insert + "($1, $2, 'Client payment (pass-through)', $3, $4, $5, $6, null), ($1, $2, 'Sent to agency', $3, $4, $5, $6, null) returning id", [req.w.id, d, +amt, text(note, 300), text(party, 100), link]);
@@ -231,12 +345,13 @@ app.post('/api/ws/:id/led', own, wrap(async (req, res) => {
   } else {
     if (!cat) return fail(res, 400, 'Category is required');
     const [x] = await Q(insert + '($1, $2, $3, $4, $5, $6, null, $7) returning id', [req.w.id, d, text(cat, 100), +amt, text(note, 300), text(party, 100), text(grp, 100)]);
-    if (agency) await syncAgency(req.uid, x.id, { d, amt, note, party, cat }, agency);
+    if (req.uname) await Q('update led set added_by = $1 where id = $2', [req.uname, x.id]);
+    if (agency && req.w.kind === 'personal') await syncAgency(req.uid, x.id, { d, amt, note, party, cat }, agency);
   }
   res.json({ ok: 1 });
 }));
 
-app.put('/api/ws/:id/led/:lid', own, wrap(async (req, res) => {
+app.put('/api/ws/:id/led/:lid', edit, wrap(async (req, res) => {
   const { d, cat, amt, note, party, grp } = req.body;
   if (!/^\d+$/.test(req.params.lid)) return res.sendStatus(404);
   if (!isDate(d) || !(+amt > 0)) return fail(res, 400, 'Date and a positive amount are required');
@@ -249,12 +364,12 @@ app.put('/api/ws/:id/led/:lid', own, wrap(async (req, res) => {
     if (!cat) return fail(res, 400, 'Category is required');
     await Q('update led set d = $1, cat = $2, amt = $3, note = $4, party = $5, grp = $6 where id = $7', [d, text(cat, 100), +amt, text(note, 300), text(party, 100), text(grp, 100), row.id]);
   }
-  if ('agency' in req.body) await syncAgency(req.uid, row.id, { d, amt, note, party, cat: cat || row.cat }, req.body.agency);
+  if ('agency' in req.body && req.w.kind === 'personal') await syncAgency(req.uid, row.id, { d, amt, note, party, cat: cat || row.cat }, req.body.agency);
   else if (row.link) await Q('update agtx set d = $1, amt = $2 where src = $3', [d, +amt, row.id]);
   res.json({ ok: 1 });
 }));
 
-app.delete('/api/ws/:id/led/:lid', own, wrap(async (req, res) => {
+app.delete('/api/ws/:id/led/:lid', edit, wrap(async (req, res) => {
   if (!/^\d+$/.test(req.params.lid)) return res.sendStatus(404);
   const gone = await Q('select id from led where ws = $1 and (id = $2 or (link is not null and link = (select link from led where id = $2 and ws = $1)))', [req.w.id, req.params.lid]);
   for (const g of gone) {
@@ -267,7 +382,7 @@ app.delete('/api/ws/:id/led/:lid', own, wrap(async (req, res) => {
 // ---- other earning sources -----------------------------------------------
 // One row per source with the amount expected each month. Saving a name that exists updates it.
 const isMonth = (s) => (typeof s === 'string' && /^\d{4}-\d{2}$/.test(s) ? s : null);
-app.post('/api/ws/:id/osrc', own, wrap(async (req, res) => {
+app.post('/api/ws/:id/osrc', own, personal, wrap(async (req, res) => {
   const name = text(req.body.name, 80);
   if (!name) return fail(res, 400, 'Source name is required');
   await Q('insert into osrc(ws, name, monthly, from_m, to_m) values($1, $2, $3, $4, $5) on conflict(ws, name) do update set monthly = excluded.monthly, from_m = excluded.from_m, to_m = excluded.to_m',
@@ -275,7 +390,7 @@ app.post('/api/ws/:id/osrc', own, wrap(async (req, res) => {
   res.json({ ok: 1 });
 }));
 
-app.delete('/api/ws/:id/osrc/:oid', own, wrap(async (req, res) => {
+app.delete('/api/ws/:id/osrc/:oid', own, personal, wrap(async (req, res) => {
   if (!/^\d+$/.test(req.params.oid)) return res.sendStatus(404);
   await Q('delete from osrc where id = $1 and ws = $2', [req.params.oid, req.w.id]);
   res.json({ ok: 1 });
@@ -283,7 +398,7 @@ app.delete('/api/ws/:id/osrc/:oid', own, wrap(async (req, res) => {
 
 // ---- expense categories ------------------------------------------------------
 // Entries are led rows with cat = 'Expense: <name>'. Renaming a category renames its entries; removing one moves them to Other.
-app.post('/api/ws/:id/ecat', own, wrap(async (req, res) => {
+app.post('/api/ws/:id/ecat', own, personal, wrap(async (req, res) => {
   const name = text(req.body.name, 80);
   if (!name) return fail(res, 400, 'Category name is required');
   const monthly = numOrNull(req.body.monthly) ?? 0, every = Math.max(1, Math.round(numOrNull(req.body.every_n) ?? 1)), start = isMonth(req.body.start_m);
@@ -306,7 +421,7 @@ app.post('/api/ws/:id/ecat', own, wrap(async (req, res) => {
   res.json({ ok: 1 });
 }));
 
-app.delete('/api/ws/:id/ecat/:cid', own, wrap(async (req, res) => {
+app.delete('/api/ws/:id/ecat/:cid', own, personal, wrap(async (req, res) => {
   if (!/^\d+$/.test(req.params.cid)) return res.sendStatus(404);
   const ws = req.w.id, [row] = await Q('select name from ecat where id = $1 and ws = $2', [req.params.cid, ws]);
   if (!row) return res.sendStatus(404);
@@ -318,7 +433,7 @@ app.delete('/api/ws/:id/ecat/:cid', own, wrap(async (req, res) => {
 }));
 
 // Renaming a group: the money entries that belong to it follow the new name.
-app.post('/api/ws/:id/group-rename', own, wrap(async (req, res) => {
+app.post('/api/ws/:id/group-rename', own, personal, wrap(async (req, res) => {
   const from = text(req.body.from, 100), to = text(req.body.to, 100);
   if (!from || !to) return fail(res, 400, 'Both names are required');
   await Q('update led set grp = $1 where ws = $2 and grp = $3', [to, req.w.id, from]);
@@ -387,6 +502,75 @@ app.post('/api/ws/:id/import', own, wrap(async (req, res) => {
   res.json({ daily: dl.length, led: ll.length, base: bl.length, osrc: ol.length, ecat: el.length });
 }));
 
+// ---- shared groups ------------------------------------------------------------
+// A group is a workspace of its own (kind = 'group') that holds the apps, daily revenue, forecast settings and the money
+// entries of one set of partners and investors. Everyone in it sees the same forecast, investments and payments.
+const GROUP_PARAMS = ['c', 'b', 'kw', 'kp', 'rebase', 'fmin', 'fmax', 'promoDelay', 'auto'];
+
+// Turn one group of a personal workspace into a shared group. Its data moves over; nothing is copied, so there is one truth.
+app.post('/api/ws/:id/share-group', own, personal, wrap(async (req, res) => {
+  const cfg = JSON.parse(req.w.cfg || '{}'), name = String(req.body.group || '');
+  const gc = cfg.groups && cfg.groups[name];
+  if (!gc) return fail(res, 400, 'That group does not exist');
+  const apps = (cfg.apps || []).filter((a) => (cfg.appGroup || {})[a] === name);
+  const gcfg = { apps, appGroup: Object.fromEntries(apps.map((a) => [a, name])), groups: { [name]: gc }, params: Object.fromEntries(GROUP_PARAMS.filter((k) => cfg[k] != null).map((k) => [k, cfg[k]])) };
+  const [g] = await Q("insert into ws(uid, name, cfg, kind) values($1, $2, $3, 'group') returning id", [req.uid, text(name, 80), JSON.stringify(gcfg)]);
+  await Q("insert into ws_m(ws, uid, who, role) values($1, $2, $3, 'owner')", [g.id, req.uid, text(cfg.me, 60) || 'Me']);
+  if (apps.length) {
+    await Q('update daily set ws = $1 where ws = $2 and app = any($3::text[])', [g.id, req.w.id, apps]);
+    await Q('update base set ws = $1 where ws = $2 and app = any($3::text[])', [g.id, req.w.id, apps]);
+  }
+  // Only the group's own money entries move. Loans, expenses and other income stay yours, whatever tag they carry.
+  await Q("update led set ws = $1 where ws = $2 and grp = $3 and (cat = 'Earning (received)' or cat like 'Invest%' or cat like 'Return:%' or cat like 'Profit share:%')", [g.id, req.w.id, name]);
+  await Q('update led set grp = null where ws = $1 and grp = $2', [req.w.id, name]);
+  const rest = { ...cfg, groups: { ...cfg.groups }, appGroup: { ...(cfg.appGroup || {}) } };
+  delete rest.groups[name];
+  rest.apps = (cfg.apps || []).filter((a) => !apps.includes(a));
+  apps.forEach((a) => delete rest.appGroup[a]);
+  await Q('update ws set cfg = $1 where id = $2', [JSON.stringify(rest), req.w.id]);
+  res.json({ id: g.id });
+}));
+
+// People in a group. who = the name this person has in the group's investor / partner lists.
+const roleOf = (r) => (['editor', 'viewer'].includes(r) ? r : 'editor');
+app.post('/api/ws/:id/members', own, wrap(async (req, res) => {
+  if (req.w.kind !== 'group') return fail(res, 400, 'Only a shared group has members');
+  const [u] = await Q('select id from users where u = $1', [norm(req.body.u)]);
+  if (!u) return fail(res, 404, 'No user with that username. Send them an invite code instead.');
+  const who = text(req.body.who, 60);
+  if (!who) return fail(res, 400, 'Choose the name this person has in the group');
+  await Q('insert into ws_m(ws, uid, who, role) values($1, $2, $3, $4) on conflict(ws, uid) do update set who = excluded.who, role = case when ws_m.role = \'owner\' then \'owner\' else excluded.role end', [req.w.id, u.id, who, roleOf(req.body.role)]);
+  res.json({ ok: 1 });
+}));
+app.put('/api/ws/:id/members/:u', own, wrap(async (req, res) => {
+  const [u] = await Q('select id from users where u = $1', [norm(req.params.u)]);
+  if (!u || u.id === req.w.uid) return fail(res, 400, 'The owner cannot be changed');
+  await Q('update ws_m set who = coalesce($1, who), role = $2 where ws = $3 and uid = $4', [text(req.body.who, 60), roleOf(req.body.role), req.w.id, u.id]);
+  res.json({ ok: 1 });
+}));
+// The owner removes anyone; everybody else can only remove themselves (leave).
+app.delete('/api/ws/:id/members/:u', view, wrap(async (req, res) => {
+  const [u] = await Q('select id from users where u = $1', [norm(req.params.u)]);
+  if (!u || u.id === req.w.uid) return fail(res, 400, 'The owner cannot be removed. Delete the group instead.');
+  if (req.role !== 'owner' && u.id !== req.uid) return fail(res, 403, 'Only the owner can remove other people');
+  await Q('delete from ws_m where ws = $1 and uid = $2', [req.w.id, u.id]);
+  res.json({ ok: 1 });
+}));
+app.post('/api/ws/:id/invite', own, wrap(async (req, res) => {
+  if (req.w.kind !== 'group') return fail(res, 400, 'Only a shared group can be shared');
+  const who = text(req.body.who, 60);
+  if (!who) return fail(res, 400, 'Choose the name this person will have in the group');
+  const code = newCode();
+  await Q("insert into invite(code, kind, target, who, role, by_uid, created) values($1, 'group', $2, $3, $4, $5, $6)", [code, req.w.id, who, roleOf(req.body.role), req.uid, Date.now()]);
+  res.json({ code });
+}));
+// Change the group's apps, percentages and forecast settings (owner only).
+app.put('/api/groups/:id', own, wrap(async (req, res) => {
+  if (req.w.kind !== 'group') return fail(res, 400, 'Not a shared group');
+  await Q('update ws set name = $1, cfg = $2 where id = $3', [text(req.body.name, 80) || req.w.name, JSON.stringify(req.body.cfg || {}), req.w.id]);
+  res.json({ ok: 1 });
+}));
+
 // ---- agency books (shared between the founders) ----------------------------
 // Loads req.ag and checks the caller is a member of the book.
 const member = wrap(async (req, res, next) => {
@@ -406,6 +590,12 @@ app.post('/api/agency', wrap(async (req, res) => {
   const [b] = await Q('insert into agency(owner, name, cfg) values($1, $2, $3) returning id', [req.uid, text(req.body.name, 80) || 'Agency', JSON.stringify(req.body.cfg || {})]);
   await Q('insert into agency_m(agency, uid) values($1, $2)', [b.id, req.uid]);
   res.json({ id: b.id });
+}));
+
+app.post('/api/agency/:id/invite', member, wrap(async (req, res) => {
+  const code = newCode();
+  await Q("insert into invite(code, kind, target, by_uid, created) values($1, 'agency', $2, $3, $4)", [code, req.ag.id, req.uid, Date.now()]);
+  res.json({ code });
 }));
 
 app.put('/api/agency/:id', member, wrap(async (req, res) => {
