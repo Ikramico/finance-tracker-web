@@ -195,7 +195,20 @@ function calcRaw() {
     const gl = (fn) => ledSum((r) => grpOf(r) === g && fn(r));
     const gross = (m) => sum(apps, (a) => (E.ga[a] && E.ga[a][m]) || 0);
     const months = [...new Set(apps.flatMap((a) => Object.keys(E.ga[a] || {})))];
-    const ms = [...new Set(months.flatMap((k) => [k, nextM(k, lag)]))].sort();
+    const cm0 = mo(today());
+    // A group with no apps has no forecast to follow: its predicted return and profit are the average of your last 3 months.
+    const runRate = apps.length === 0 && !gc.noPredict;
+    const ms = runRate ? [...Array(18)].map((_, i) => nextM(cm0, i - 1)) : [...new Set(months.flatMap((k) => [k, nextM(k, lag)]))].sort();
+    let rrRet = 0, rrProf = 0;
+    if (runRate) {
+      const last3 = [1, 2, 3].map((i) => nextM(cm0, -i));
+      const first = D.led.filter((r) => grpOf(r) === g && (r.cat === 'Return: ' + me || r.cat === 'Profit share: ' + me)).map((r) => mo(r.d)).sort()[0];
+      const n = first ? last3.filter((m) => m >= first).length : 0;
+      if (n) {
+        rrRet = sum(last3, (m) => ledSum((r) => grpOf(r) === g && r.cat === 'Return: ' + me && mo(r.d) === m)) / n;
+        rrProf = sum(last3, (m) => ledSum((r) => grpOf(r) === g && r.cat === 'Profit share: ' + me && mo(r.d) === m)) / n;
+      }
+    }
     const iv = {};
     gc.investors.forEach((n) => {
       const i = gl((r) => r.cat === 'Invest: ' + n || r.cat === 'Invest (loan-funded): ' + n), r = gl((x) => x.cat === 'Return: ' + n);
@@ -208,6 +221,7 @@ function calcRaw() {
     const poolOn = gc.investors.length > 0 && tot > 0 ? +gc.pool || 0 : 0; // nothing left to repay: it all goes to profit
     const mp = partners.find((p) => p[0] === me), part = (e) => (tot ? (e * poolOn) / tot : 0);
     const rows = ms.map((m) => {
+      if (runRate) return { m, gross: 0, earn: 0, exp: 0, act: false, sh: {}, pm: rrRet, fm: rrProf, pmE: rrRet, fmE: rrProf };
       const exp = gross(nextM(m, -lag)) * gc.share;
       const act = gl((r) => r.cat === 'Earning (received)' && mo(r.d) === m), earn = act || exp;
       const sh = {};
@@ -231,7 +245,10 @@ function calcRaw() {
   const cf = (r) => !c.cashFrom || r.d >= c.cashFrom;
   const cin = ledSum((r) => cf(r) && (/^(Other income|New loan)$/.test(r.cat) || isMine(r.cat, 'Return: ') || isMine(r.cat, 'Profit share: ')));
   const cout = ledSum((r) => cf(r) && (/^(Expense|Loan repayment)/.test(r.cat) || isMine(r.cat, 'Invest: ')));
-  return { rows, G, cin, cout, cash: (+c.open || 0) + cin - cout, outstanding: sum(Object.values(G), (x) => x.tot), ...E };
+  // Your own position (the investor named as you) and everyone else's, so nothing of another investor's is shown as yours.
+  const mineIv = sum(Object.values(G), (x) => (x.iv[me] ? x.iv[me].o : 0)), allIv = sum(Object.values(G), (x) => x.tot);
+  const myInv = { i: sum(Object.values(G), (x) => (x.iv[me] ? x.iv[me].i : 0)), r: sum(Object.values(G), (x) => (x.iv[me] ? x.iv[me].r : 0)), o: mineIv };
+  return { rows, G, cin, cout, cash: (+c.open || 0) + cin - cout, outstanding: allIv, myInv, myOut: mineIv, otherOut: allIv - mineIv, ...E };
 }
 
 // ---- loans -----------------------------------------------------------------
@@ -252,10 +269,19 @@ function loanInfoRaw() {
     // Months up to now show what you really paid. Later months share what is left evenly.
     const sch = {};
     mine.forEach((r) => (sch[mo(r.d)] = (sch[mo(r.d)] || 0) + r.amt));
-    const remaining = Math.max(0, total - before - sum(mine.filter((r) => mo(r.d) <= cm), (r) => r.amt));
-    const s0 = first > nextM(cm, 1) ? first : nextM(cm, 1), cnt = monthsBetween(s0, end) + 1;
-    if (remaining > 0 && cnt > 0) for (let i = 0, m = s0; i < cnt; i++, m = nextM(m, 1)) sch[m] = remaining / cnt;
-    return { L, total, added, paid, owed, pct: total ? paid / total : 0, first, end, sch, overdue: remaining > 0 && cnt <= 0 ? remaining : 0, next: cnt > 0 ? remaining / cnt : 0 };
+    // What is left before this month, shared evenly from this month (or the first instalment) to the last month.
+    // This month shows the larger of what you paid and its share; the months after it share what is still left.
+    const remBefore = Math.max(0, total - before - sum(mine.filter((r) => mo(r.d) < cm), (r) => r.amt));
+    const s0 = first > cm ? first : cm, cnt = monthsBetween(s0, end) + 1;
+    if (remBefore > 0 && cnt > 0) {
+      const share = remBefore / cnt, thisM = s0 === cm ? Math.max(sch[cm] || 0, share) : 0;
+      let left = remBefore;
+      if (s0 === cm) { sch[cm] = thisM; left -= thisM; }
+      const rest = s0 === cm ? cnt - 1 : cnt;
+      for (let i = 0, m = s0 === cm ? nextM(cm, 1) : s0; i < rest; i++, m = nextM(m, 1)) sch[m] = left / rest;
+    }
+    const remaining = remBefore;
+    return { L, total, added, paid, owed, pct: total ? paid / total : 0, first, end, sch, overdue: remaining > 0 && cnt <= 0 ? remaining : 0, next: cnt > 0 ? (sch[s0 === cm ? nextM(cm, 1) : s0] || sch[cm] || 0) : 0 };
   });
 }
 
@@ -307,16 +333,15 @@ function promoChargeFn() {
   const lead = c.promoLead == null ? 1 : Math.max(0, Math.round(+c.promoLead || 0));
   const first = Object.keys(promoM).filter((k) => promoM[k] > 0).sort()[0] || null;
   const cum = (m) => sum(Object.keys(promoM).filter((x) => x <= m), (x) => promoM[x]);
-  // Promo is paid for with the money investors put in (loan-funded and other investors, not your own cash) from the first
-  // promo month on. Only the promo above that money reaches your cash. This is why the expense no longer jumps by the
-  // whole promo bill when the investors have already paid for it.
-  const funded = (m) => (first ? ledSum((r) => /^Invest/.test(r.cat) && !isMine(r.cat, 'Invest: ') && mo(r.d) >= first && mo(r.d) <= m) : 0);
+  // Promo spend is charged to YOUR cash, except the part covered by investor money you set aside for it (Settings: promo budget
+  // paid by investors). Investments in the ledger are NOT used automatically: most of them were spent on what they were
+  // invested for (server, earlier promo, ...) and are not left over to pay for the promo typed on Daily.
   const extra = +c.promoBudget || 0, memo = {};
   const over = (m) => {
     if (!first || !/^\d{4}-\d{2}$/.test(m) || m < first) return 0; // not a month (like "all"): nothing to charge
     if (memo[m] != null) return memo[m];
     let o = 0;
-    for (let k = first; k <= m; k = nextM(k, 1)) o = Math.max(o, cum(k) - extra - funded(nextM(k, -lead)));
+    for (let k = first; k <= m; k = nextM(k, 1)) o = Math.max(o, cum(k) - extra);
     return (memo[m] = o);
   };
   const run = (m) => over(m) - over(nextM(m, -1));
@@ -348,7 +373,7 @@ function monthView(m) {
   const pc = promoChargeFn(), promo = pc(m), promoRun = pc.run(m);
   const predRet = r ? r.pmE : 0, predApps = r ? r.fmE : 0, actRet = act('Return: ' + me), actApps = act('Profit share: ' + me);
   const predOther = otherPred(m, predRet + predApps), actOther = act('Other income');
-  const predLoans = sum(li, (x) => (x.first <= m && m <= x.end ? x.total / Math.max(1, +x.L.months || 1) : 0)), actLoans = act('Loan repayment');
+  const cmNow = mo(today()), predLoans = sum(li, (x) => (m >= cmNow ? x.sch[m] || 0 : x.first <= m && m <= x.end ? x.total / Math.max(1, +x.L.months || 1) : 0)), actLoans = act('Loan repayment');
   const predExp = sum(lines, (l) => l.pred) + promo, actExp = sum(lines, (l) => l.act) + promo;
   const actNl = act('New loan'), actOwn = act('Invest: ' + me);
   const predEarn = predApps + predOther, actEarn = actApps + actOther;

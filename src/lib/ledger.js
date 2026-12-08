@@ -52,8 +52,8 @@ const bdCatList = (g) => {
 const bdLabel = (cat) => {
   let m;
   if (cat === 'Earning (received)') return 'Platform paid the earning';
-  if ((m = cat.match(/^Invest \(loan-funded\): (.+)$/))) return m[1] + ' invested (loan money)';
-  if ((m = cat.match(/^Invest: (.+)$/))) return m[1] + ' invested';
+  if ((m = cat.match(/^Invest \(loan-funded\): (.+)$/))) return m[1] + ' invested, borrowed money (not paid from cash)';
+  if ((m = cat.match(/^Invest: (.+)$/))) return m[1] === W.cfg.me ? m[1] + ' invested, own money (paid from your cash)' : m[1] + ' invested (their money, not your cash)';
   if ((m = cat.match(/^Return: (.+)$/))) return m[1] + ' got investment back';
   if ((m = cat.match(/^Profit share: (.+)$/))) return m[1] + ' got profit share';
   return cat;
