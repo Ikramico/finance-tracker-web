@@ -341,7 +341,8 @@ const agExport = run(async () => {
 function AgSet({ importCard, setImp }) {
   const c = AG.cfg, me = W.cfg.agFounder;
   const [s, setS] = useState({ as0: AG.name, as1: c.founders[0].name, as2: c.founders[0].pct, as3: c.founders[1].name, as4: c.founders[1].pct, as5: c.countPersonal ? '1' : '0', as6: c.openCash, as7: (c.firstMonth || '').slice(0, 7), as8: c.reportDate, as9: me || '' });
-  const [member, setMember] = useState('');
+  const [member, setMember] = useState(''), [inviteCode, setInviteCode] = useState('');
+  const makeInvite = run(async () => setInviteCode((await api('POST', `/agency/${AG.id}/invite`)).code));
   const u = (k) => (x) => setS((o) => ({ ...o, [k]: x.target.value }));
   const I = (k, label, type = 'text', hint = '') => <label>{label}<input type={type} step={type === 'number' ? 'any' : undefined} value={s[k] ?? ''} onChange={u(k)} />{hint ? <small>{hint}</small> : null}</label>;
   const save = run(async () => {
@@ -377,7 +378,8 @@ function AgSet({ importCard, setImp }) {
             {AG.members.map((m) => <tr key={m.u}><td>{m.u}{m.owner ? <> <span className="tag">Owner</span></> : null}</td><td style={{ textAlign: 'right' }}>{AG.mine && !m.owner ? <button className="d" onClick={() => agRemoveMember(m.u)}>Remove</button> : null}</td></tr>)}
           </tbody></table>
           <div className="form"><label>Add by username<input autoCapitalize="off" value={member} onChange={(x) => setMember(x.target.value)} /></label></div>
-          <button onClick={addMember}>Give access</button>
+          <button onClick={addMember}>Give access</button> <button className="g" onClick={makeInvite}>Make an invite code</button>
+          {inviteCode ? <p>Invite code: <b style={{ letterSpacing: 2 }}>{inviteCode}</b> <small>For someone without an account. They enter it when they sign up or under Settings › Join. It works once.</small></p> : null}
         </div>
         <div className="c"><b>Data</b>
           <p><small>Importing replaces the transactions and employees in this book (entries that came from a personal ledger stay).</small></p>

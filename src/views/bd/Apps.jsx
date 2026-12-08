@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { W, groupNames } from '../../lib/state.js';
-import { api, run, load, saveCfg, toast } from '../../lib/actions.js';
+import { api, run, load, saveCfg, saveGroupCfg, toast } from '../../lib/actions.js';
+import SharePanel from './Share.jsx';
 import { f, today, GDEF } from '../../lib/core.js';
 import { calc } from '../../lib/calc.js';
 
@@ -36,6 +37,10 @@ const addApp = (s) => run(async () => {
     const d = s.ad || today();
     if (myInv > 0) posts.push({ d, cat: 'Invest: ' + c.me, amt: myInv, note: 'Initial investment: ' + name, grp: gname });
     if (otInv > 0) posts.push({ d, cat: 'Invest: ' + other, amt: otInv, note: 'Initial investment: ' + name, grp: gname });
+  }
+  if (sel !== '__new' && c.groups[sel].shared) {
+    await saveGroupCfg(sel, (g) => { g.apps.push(name); g.appGroup[name] = sel; });
+    return;
   }
   await saveCfg({ apps: [...c.apps, name], groups, appGroup: { ...c.appGroup, [name]: gname } });
   for (const p of posts) await api('POST', `/ws/${W.id}/led`, p);
@@ -81,10 +86,18 @@ function AddAppCard() {
   );
 }
 
-const setAppGroup = (a, g) => run(async () => { await saveCfg({ appGroup: { ...W.cfg.appGroup, [a]: g } }); })();
+const setAppGroup = (a, g) => run(async () => {
+  if (W.cfg.groups[g].shared) throw new Error('To put an app in a shared group, add it from that group.');
+  await saveCfg({ appGroup: { ...W.cfg.appGroup, [a]: g } });
+})();
 const delApp = (i) => run(async () => {
   const a = W.cfg.apps[i];
   if (!confirm(`Remove "${a}" from the app list? Its daily history stays in the database.`)) return;
+  const gname = W.cfg.appGroup[a];
+  if (W.cfg.groups[gname] && W.cfg.groups[gname].shared) {
+    await saveGroupCfg(gname, (g) => { g.apps = g.apps.filter((x) => x !== a); delete g.appGroup[a]; });
+    return;
+  }
   const appGroup = { ...W.cfg.appGroup };
   delete appGroup[a];
   await saveCfg({ apps: W.cfg.apps.filter((_, j) => j !== i), appGroup });
@@ -133,6 +146,13 @@ function GroupCard({ g, k }) {
     const name = s.gn.trim() || g;
     if (name !== g && W.cfg.groups[name]) throw new Error('A group with that name already exists.');
     const val = { share: (+s.gs || 0) / 100, lag: +s.gl || 0, pool: (+s.gp || 0) / 100, investors: L(s.gi), partners: parsePartners(s.gr) };
+    if (gc.shared) {
+      // The group keeps names as its owner wrote them: your own name goes back to the name you have in the group.
+      const back = (n) => (n === W.cfg.me ? gc.who : n);
+      await saveGroupCfg(g, (x) => { x.groups[g] = { ...x.groups[g], ...val, investors: val.investors.map(back), partners: val.partners.map((p) => [back(p[0]), p[1]]) }; });
+      toast('Saved');
+      return;
+    }
     // Keep the order of the groups; the first one is the default.
     const groups = Object.fromEntries(Object.entries(W.cfg.groups).map(([key, x]) => (key === g ? [name, val] : [key, x])));
     const appGroup = Object.fromEntries(Object.entries(W.cfg.appGroup).map(([a, x]) => [a, x === g ? name : x]));
@@ -152,7 +172,7 @@ function GroupCard({ g, k }) {
     <div className="c">
       <div className="hd"><b>People and percentages: {g}</b><small>{list.join(', ') || 'no apps'}</small></div>
       <div className="form">
-        {I('gn', 'Group name', 'text')}
+        {gc.shared ? null : I('gn', 'Group name', 'text')}
         {I('gs', 'Platform share of app revenue, %')}
         {I('gl', 'Payout lag, months')}
         {I('gp', 'Investment-return pool, % of earning')}
@@ -160,7 +180,8 @@ function GroupCard({ g, k }) {
         {I('gr', 'Profit partners, name:percent', 'text')}
       </div>
       <small>Still to recover: {f(t.tot)}. The pool pays investors back first, in proportion to what each still has to recover; the rest is split by the profit percentages.</small><br />
-      <button onClick={save}>Save</button> {list.length ? null : <button className="g" onClick={del}>Delete group</button>}
+      {gc.shared && !gc.owner ? <small>Only the owner can change these numbers.</small> : <><button onClick={save}>Save</button> {list.length || gc.shared ? null : <button className="g" onClick={del}>Delete group</button>}</>}
+      <SharePanel g={g} />
     </div>
   );
 }
@@ -181,9 +202,9 @@ export default function Apps() {
               return (
                 <tr key={a}>
                   <td>{a}</td>
-                  <td><select value={g} onChange={(e) => setAppGroup(a, e.target.value)}>{gn.map((x) => <option key={x}>{x}</option>)}</select></td>
+                  <td>{c.groups[g].shared ? <>{g} <span className="tag">shared</span></> : <select value={g} onChange={(e) => setAppGroup(a, e.target.value)}>{gn.map((x) => <option key={x}>{x}</option>)}</select>}</td>
                   <td>{pctOf(g, c.me)}</td><td>{others(g)}</td>
-                  <td style={{ textAlign: 'right' }}><button className="d" onClick={() => delApp(i)}>Remove</button></td>
+                  <td style={{ textAlign: 'right' }}>{c.groups[g].shared && !c.groups[g].owner ? null : <button className="d" onClick={() => delApp(i)}>Remove</button>}</td>
                 </tr>
               );
             }) : <tr><td colSpan={5}>No apps yet. Add one on the left.</td></tr>}

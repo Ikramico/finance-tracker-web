@@ -1,6 +1,6 @@
 // Excel import and export, JSON backup and restore, baseline freezing.
 import { W, D, render, setUI } from './state.js';
-import { api, run, load, saveCfg } from './actions.js';
+import { api, run, load, saveCfg, toStore, wsOfGroup, wsOfApp, groupRole } from './actions.js';
 import { normCfg, today, GDEF } from './core.js';
 import { LIVING, catFromNote, forecastEngine, loanInfo } from './calc.js';
 import { ensureXLSX, sheetRows, serialDate, isNum } from './sheet.js';
@@ -77,7 +77,7 @@ export function parseWorkbook(X, buf, cfg) {
     }
     // An expense uses the first Segment you picked in Excel as its category; money for the apps keeps its group.
     const isExp = m.cat.startsWith('Expense: '), seg = isExp && typeof r[6] === 'string' ? r[6].trim() : '';
-    out.led.push({ d: serialDate(r[0]), cat: seg ? 'Expense: ' + seg : m.cat === 'Expense: ' + LIVING ? 'Expense: ' + (catFromNote(r[5]) || LIVING) : m.cat, amt: r[4], note: r[5] == null ? null : String(r[5]), party: m.party || null, grp: isExp ? null : GROUP });
+    out.led.push({ d: serialDate(r[0]), cat: seg ? 'Expense: ' + seg : m.cat === 'Expense: ' + LIVING ? 'Expense: ' + (catFromNote(r[5]) || LIVING) : m.cat, amt: r[4], note: r[5] == null ? null : String(r[5]), party: m.party || null, grp: /^(Earning \(received\)|Invest|Return|Profit share)/.test(m.cat) ? GROUP : null });
   }
 
   // Setup: assumptions
@@ -99,6 +99,8 @@ export function parseWorkbook(X, buf, cfg) {
   set(c, 'fmin', val('Lowest allowed'));
   set(c, 'fmax', val('Highest allowed'));
   set(c, 'promoDelay', val('Days from spend date'));
+  set(c, 'promoBudget', val('Promo budget funded'));
+  c.promoLead = 0; // the Excel charges promo in the month it is typed on Daily
   set(c, 'c', val('Decay age'));
   set(c, 'b', val('Decay exponent'));
   const pa = val("A's share of the profit");
@@ -146,11 +148,25 @@ export async function readImportFile(file) {
 }
 
 export async function runImport(IMP, replace, useCfg) {
-  const CH = 1500, steps = Math.max(1, Math.ceil(Math.max(IMP.daily.length, IMP.led.length, IMP.base.length) / CH));
-  for (let i = 0; i < steps; i++) {
-    const sl = (a) => a.slice(i * CH, (i + 1) * CH);
-    await api('POST', `/ws/${W.id}/import`, { replace: replace && i === 0, daily: sl(IMP.daily), led: sl(IMP.led), base: sl(IMP.base), ...(IMP.json && i === 0 ? { osrc: IMP.osrc || [], ecat: IMP.ecat || [] } : {}) });
+  // If the BDApps group is shared, its revenue and money entries go to the shared group (when you may change it);
+  // everything personal (expenses, loans, other income) goes to your own workspace.
+  const gname = 'BDApps', gid = W.cfg.groups[gname] && W.cfg.groups[gname].shared;
+  let own = { daily: IMP.daily, led: IMP.led, base: IMP.base }, grp = null;
+  if (gid) {
+    if (groupRole(gname) !== 'owner') throw new Error('The BDApps group is shared and only its owner can import into it. Ask the owner to import this file.');
+    const apps = new Set(W.cfg.apps.filter((a) => W.cfg.appGroup[a] === gname)), inG = (r) => r.grp === gname;
+    grp = { daily: IMP.daily.filter((r) => apps.has(r.app)), base: IMP.base.filter((r) => apps.has(r.app)), led: IMP.led.filter(inG).map((r) => ({ ...r, cat: toStore(r.cat, gname) })) };
+    own = { daily: IMP.daily.filter((r) => !apps.has(r.app)), base: IMP.base.filter((r) => !apps.has(r.app)), led: IMP.led.filter((r) => !inG(r)) };
   }
+  const send = async (ws, part, rep, extra) => {
+    const CH = 1500, steps = Math.max(1, Math.ceil(Math.max(part.daily.length, part.led.length, part.base.length) / CH));
+    for (let i = 0; i < steps; i++) {
+      const sl = (arr) => arr.slice(i * CH, (i + 1) * CH);
+      await api('POST', `/ws/${ws}/import`, { replace: rep && i === 0, daily: sl(part.daily), led: sl(part.led), base: sl(part.base), ...(extra && i === 0 ? extra : {}) });
+    }
+  };
+  await send(W.id, own, replace, IMP.json ? { osrc: IMP.osrc || [], ecat: IMP.ecat || [] } : null);
+  if (grp) await send(gid, grp, replace, null);
   if (useCfg && Object.keys(IMP.cfg).length) {
     const patch = { ...IMP.cfg };
     if (IMP.json) {
@@ -158,13 +174,18 @@ export async function runImport(IMP, replace, useCfg) {
       delete patch.agFounder;
     } else {
       // Excel: the BDApps group and its apps are added to what you already have.
-      patch.groups = { ...W.cfg.groups, ...patch.groups };
-      patch.apps = [...new Set([...W.cfg.apps, ...patch.apps])];
-      patch.appGroup = { ...W.cfg.appGroup, ...patch.appGroup };
+      if (gid) {
+        delete patch.groups; // the shared group keeps its own settings
+        delete patch.apps;
+        delete patch.appGroup;
+      } else {
+        patch.groups = { ...W.cfg.groups, ...patch.groups };
+        patch.apps = [...new Set([...W.cfg.apps, ...patch.apps])];
+        patch.appGroup = { ...W.cfg.appGroup, ...patch.appGroup };
+      }
     }
     if (patch.cost) patch.cost = { ...W.cfg.cost, ...patch.cost };
     await saveCfg(patch);
-    W.cfg = normCfg(W.cfg);
   }
   await load();
   setUI({ tab: 'dash' });
@@ -181,7 +202,7 @@ export const download = (name, blob) => {
   setTimeout(() => URL.revokeObjectURL(a.href), 2000);
 };
 export const saveWorkbook = (X, wb, name) => download(name, new Blob([X.write(wb, { type: 'array', bookType: 'xlsx' })], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
-export const exportJson = () => download(`finance-backup-${today()}.json`, new Blob([JSON.stringify({ name: W.name, cfg: W.cfg, daily: D.daily, led: D.led, base: D.base, osrc: D.osrc, ecat: D.ecat })], { type: 'application/json' }));
+export const exportJson = () => download(`finance-backup-${today()}.json`, new Blob([JSON.stringify({ name: W.name, cfg: W.raw, daily: D.daily.filter((r) => !r.shared), led: D.led.filter((r) => !r.shared), base: D.base.filter((r) => !r.shared), osrc: D.osrc, ecat: D.ecat })], { type: 'application/json' }));
 export const exportXlsx = run(async () => {
   const X = await ensureXLSX(), wb = X.utils.book_new(), sheet = (n, rows) => X.utils.book_append_sheet(wb, X.utils.json_to_sheet(rows), n);
   sheet('Daily', D.daily.slice().sort((a, b) => (a.d < b.d ? -1 : 1)).map((r) => ({ Date: r.d, App: r.app, Revenue: r.rev, 'Web promo': r.web, 'Push promo': r.push })));
@@ -199,7 +220,12 @@ export const freezeBase = run(async () => {
   for (const a of Object.keys(fa)) for (const [d, v] of Object.entries(fa[a])) if (d > E.lastBy[a]) rows.push({ d, app: a, rev: Math.round(v * 100) / 100 });
   if (!rows.length) throw new Error('Enter some real daily revenue first, so there is a forecast to save.');
   if (!confirm(`Save the current forecast without promo boosts (${rows.length} app-days after each app's last real day) as the baseline? Existing baseline values for those days are replaced.`)) return;
-  for (let i = 0; i < rows.length; i += 1500) await api('POST', `/ws/${W.id}/import`, { base: rows.slice(i, i + 1500) });
+  const by = {};
+  rows.forEach((r) => (by[wsOfApp(r.app)] = by[wsOfApp(r.app)] || []).push(r));
+  for (const [ws, list] of Object.entries(by)) {
+    if (+ws !== W.id && !Object.keys(W.cfg.groups).some((g) => W.cfg.groups[g].shared == ws && W.cfg.groups[g].owner)) throw new Error('Only the owner of a shared group can save its baseline.');
+    for (let i = 0; i < list.length; i += 1500) await api('POST', `/ws/${ws}/import`, { base: list.slice(i, i + 1500) });
+  }
   await load();
   render();
 });

@@ -4,7 +4,8 @@ import { PAL } from '../../lib/theme.js';
 import { forecastEngine, fitModel } from '../../lib/calc.js';
 import { goBd } from '../../lib/nav.js';
 import ChartBox from '../../components/ChartBox.jsx';
-import { pager } from '../../components/ui.jsx';
+import { pager, ProNote } from '../../components/ui.jsx';
+import { horizonEnd, isPro } from '../../lib/plan.js';
 
 // Forecast tab: daily revenue by app (real days and forecast days) with month-to-date totals,
 // a chart, monthly revenue by app with a running total, and promo spend against the extra earning it brings.
@@ -17,7 +18,7 @@ function fcRange() {
     for (let i = 1; i <= monthDays(m); i++) out.push(m + '-' + String(i).padStart(2, '0'));
     return out;
   }
-  for (let i = -7; i <= ui.fcDays; i++) out.push(add(t, i));
+  for (let i = -7; i <= Math.min(ui.fcDays, isPro() ? 365 : 120); i++) out.push(add(t, i));
   return out;
 }
 
@@ -81,7 +82,7 @@ export function Forecast() {
   const days = fcRange();
   const show = (x) => (x ? <span style={x.real ? undefined : { color: 'var(--a)', fontStyle: 'italic' }}>{f(x.v)}</span> : <small>·</small>);
 
-  const months = [...new Set(shown.flatMap((a) => Object.keys(E.ga[a] || {})))].sort();
+  const months = [...new Set(shown.flatMap((a) => Object.keys(E.ga[a] || {})))].sort().filter((m) => m <= horizonEnd());
   const mv = (a, m) => (E.ga[a] && E.ga[a][m]) || 0;
   let run = 0;
   const monthly = months.map((m) => {
@@ -108,11 +109,12 @@ export function Forecast() {
       <div className="c">
         <div className="hd">
           <span><AppPick apps={has} /></span>
-          <span className="seg">{[0, 30, 60, 90].map((n) => <button key={n} className={ui.fcDays === n ? 'on' : ''} onClick={() => setUI({ fcDays: n })}>{n ? 'Next ' + n + ' days' : 'This month'}</button>)}</span>
+          <span className="seg">{(isPro() ? [0, 30, 60, 90, 180, 365] : [0, 30, 60, 90]).map((n) => <button key={n} className={ui.fcDays === n ? 'on' : ''} onClick={() => setUI({ fcDays: n })}>{n ? 'Next ' + n + ' days' : 'This month'}</button>)}</span>
         </div>
         {chart}
         <small>Solid numbers are days you entered. <span style={{ color: 'var(--a)', fontStyle: 'italic' }}>Amber italics</span> are forecast, including days you skipped before your last entry (they use the model, like the Excel). A dot means no data for that app yet.</small>
       </div>
+      <ProNote what="Pro forecasts up to a year ahead." />
       <ModelCard />
       <div className="c w"><b>Daily revenue by app (BDT)</b>
         <table className="n"><tbody>

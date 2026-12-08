@@ -4,7 +4,7 @@ import { PAL } from '../../lib/theme.js';
 import { calc, ledSum } from '../../lib/calc.js';
 import { ivModel } from '../../lib/ledger.js';
 import ChartBox from '../../components/ChartBox.jsx';
-import { Tile } from '../../components/ui.jsx';
+import { Tile, ProNote } from '../../components/ui.jsx';
 
 // Month by month from the first investment ("month 1"): what went in, what came back, profit, and what is still to recover.
 // Months up to your last recorded return, profit or earning use what you recorded. Later months are predicted:
@@ -55,6 +55,7 @@ function Timeline() {
             { label: 'Returned + profit (total)', data: rs.map((r) => r.cR + r.cP), borderColor: PAL[0], pointRadius: 2, segment: { borderDash: dash } }] }} />
         </div>
       </div>
+      <ProNote what="Pro predicts the investment timeline up to a year ahead." />
       <div className="c w"><b>Month by month, from the first investment</b>{' '}
         <small>{ui.ivMe ? 'Your share only' : 'Whole group'}. <span style={{ color: 'var(--a)', fontStyle: 'italic' }}>Amber italics</span> are predicted: revenue from the forecast, your platform share of it as the earning, the investors’ pool until the money is paid back, then all profit.</small>
         <table className="n"><tbody>

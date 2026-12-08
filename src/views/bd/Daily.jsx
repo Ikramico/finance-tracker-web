@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { D, W, ui, setUI } from '../../lib/state.js';
-import { api, run, load } from '../../lib/actions.js';
+import { api, run, load, wsOfApp, canWriteApp } from '../../lib/actions.js';
 import { f, sum, mo, nextM } from '../../lib/core.js';
 import { forecastEngine } from '../../lib/calc.js';
 
@@ -49,12 +49,13 @@ function DayEntry({ dd, fa, mtd, day }) {
     for (const [i, a] of W.cfg.apps.entries()) {
       const x = v[i];
       if (x.r === '' && x.w === '' && x.p === '' && !D.daily.some((r) => r.d === dd && r.app === a)) continue;
-      await api('PUT', `/ws/${W.id}/daily`, { d: dd, app: a, rev: x.r, web: x.w, push: x.p });
+      if (!canWriteApp(a)) continue;
+      await api('PUT', `/ws/${wsOfApp(a)}/daily`, { d: dd, app: a, rev: x.r, web: x.w, push: x.p });
     }
     await load();
     setUI({});
   });
-  const box = (i, k) => <td><input type="number" step="any" style={{ width: 90 }} value={v[i] ? v[i][k] : ''} onChange={(e) => set(i, k, e.target.value)} /></td>;
+  const box = (i, k) => <td><input type="number" step="any" style={{ width: 90 }} disabled={!canWriteApp(W.cfg.apps[i])} value={v[i] ? v[i][k] : ''} onChange={(e) => set(i, k, e.target.value)} /></td>;
   return (
     <>
       <div className="w">
@@ -62,7 +63,7 @@ function DayEntry({ dd, fa, mtd, day }) {
           <tr><th>App</th><th>Revenue</th><th>Web promo spend</th><th>Push promo spend</th><th>Forecast</th><th>Month to date</th></tr>
           {W.cfg.apps.map((a, i) => {
             const fv = fa[a] && fa[a][dd];
-            return <tr key={a}><td>{a}</td>{box(i, 'r')}{box(i, 'w')}{box(i, 'p')}<td>{fv == null ? '' : f(fv)}</td><td>{f(mtd(a, dd))}</td></tr>;
+            return <tr key={a}><td>{a}{W.cfg.groups[W.cfg.appGroup[a]].shared ? <> <span className="tag">{canWriteApp(a) ? 'shared' : 'view only'}</span></> : null}</td>{box(i, 'r')}{box(i, 'w')}{box(i, 'p')}<td>{fv == null ? '' : f(fv)}</td><td>{f(mtd(a, dd))}</td></tr>;
           })}
           <tr style={{ fontWeight: 700 }}><td>Total</td><td>{f(day)}</td><td></td><td></td><td></td><td>{f(mtd(null, dd))}</td></tr>
         </tbody></table>
