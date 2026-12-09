@@ -15,8 +15,14 @@ export const AG = { id: null, name: '', cfg: null, tx: [], emp: [], members: [],
 
 export const setT = (v) => { T = v; };
 export const setWS = (v) => { WS = v; };
-export const setW = (v) => { W = v; };
-export const setD = (v) => { D = v; };
+export const setW = (v) => {
+  W = v;
+  CK = {};
+};
+export const setD = (v) => {
+  D = v;
+  CK = {}; // whatever was calculated from the old data is out of date
+};
 export const setME = (v) => { ME = v; };
 export const setShared = (v) => { SHARED = v; };
 

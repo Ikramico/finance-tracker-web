@@ -6,6 +6,17 @@ import { limits, horizonEnd } from './plan.js';
 
 const ledSum = (fn) => sum(D.led.filter(fn), (r) => r.amt);
 const isMine = (cat, base) => cat === base + W.cfg.me;
+// Cash maths in one place. MONEY IN: other income, loans you took, returns and profit paid to you.
+// MONEY OUT: expenses, loan payments and your own money invested. Investments by other people, and investments paid for
+// with a loan, never touch your cash (a loan-funded investment is paid back through the loan instalments).
+const isIn = (r) => /^(Other income|New loan)$/.test(r.cat) || isMine(r.cat, 'Return: ') || isMine(r.cat, 'Profit share: ');
+const isOut = (r) => /^(Expense|Loan repayment)/.test(r.cat) || isMine(r.cat, 'Invest: ');
+// Cash is counted from the cash start date: the one you set, else the first day of the plan start month.
+const cashFromDate = () => W.cfg.cashFrom || (W.cfg.planStart ? W.cfg.planStart + '-01' : '');
+const cashBefore = (m) => {
+  const cf = cashFromDate();
+  return (+W.cfg.open || 0) + sum(D.led.filter((r) => (!cf || r.d >= cf) && r.d < m + '-01'), (r) => (isIn(r) ? r.amt : isOut(r) ? -r.amt : 0));
+};
 
 // Daily revenue forecast per app, same method as the Excel model:
 //   model(day) = saved baseline curve + decaying boost from promo spend
@@ -183,6 +194,17 @@ function modelParams(a) {
   return { C: F.C, B: F.B, kw: +c.kw * m, kp: +c.kp * m };
 }
 
+// Everyone who invests in a group: the people listed, plus anyone who has an investment or a return recorded in it.
+// (An investor missing from the list still has money in the group and must have a share.)
+const groupInvestors = (g) => {
+  const names = new Set((W.cfg.groups[g] || { investors: [] }).investors);
+  D.led.forEach((r) => {
+    const m = grpOf(r) === g && r.cat.match(/^(?:Invest|Invest \(loan-funded\)|Return): (.+)$/);
+    if (m) names.add(m[1]);
+  });
+  return [...names];
+};
+
 // Earning per month for every group (the people and percentages behind a set of apps),
 // who gets what, investor positions, and your cash.
 function calc() {
@@ -210,16 +232,16 @@ function calcRaw() {
         rrProf = sum(last3, (m) => ledSum((r) => grpOf(r) === g && r.cat === 'Profit share: ' + me && mo(r.d) === m)) / n;
       }
     }
-    const iv = {};
-    gc.investors.forEach((n) => {
+    const invs = groupInvestors(g), iv = {};
+    invs.forEach((n) => {
       const i = gl((r) => r.cat === 'Invest: ' + n || r.cat === 'Invest (loan-funded): ' + n), r = gl((x) => x.cat === 'Return: ' + n);
       iv[n] = { i, r, o: Math.max(0, i - r) };
     });
     const tot = sum(Object.values(iv), (x) => x.o);
     const partners = gc.partners.length ? gc.partners : [[me, 100]];
     const pp = sum(partners, (p) => +p[1] || 0) || 1;
-    const people = [...new Set([...gc.investors, ...partners.map((p) => p[0])])];
-    const poolOn = gc.investors.length > 0 && tot > 0 ? +gc.pool || 0 : 0; // nothing left to repay: it all goes to profit
+    const people = [...new Set([...invs, ...partners.map((p) => p[0])])];
+    const poolOn = invs.length > 0 && tot > 0 ? +gc.pool || 0 : 0; // nothing left to repay: it all goes to profit
     const mp = partners.find((p) => p[0] === me), part = (e) => (tot ? (e * poolOn) / tot : 0);
     const rows = ms.map((m) => {
       if (runRate) return { m, gross: 0, earn: 0, exp: 0, act: false, sh: {}, pm: rrRet, fm: rrProf, pmE: rrRet, fmE: rrProf };
@@ -227,14 +249,14 @@ function calcRaw() {
       const act = gl((r) => r.cat === 'Earning (received)' && mo(r.d) === m), earn = act || exp;
       const sh = {};
       people.forEach((n) => (sh[n] = 0));
-      gc.investors.forEach((n) => (sh[n] += part(earn) * iv[n].o));
+      invs.forEach((n) => (sh[n] += part(earn) * iv[n].o));
       partners.forEach((p) => (sh[p[0]] += (earn * (1 - poolOn) * p[1]) / pp));
       // Your own share of an earning figure: investment return and profit. pmE/fmE use the expected earning only.
       const mine = (e) => [iv[me] ? part(e) * iv[me].o : 0, mp ? (e * (1 - poolOn) * mp[1]) / pp : 0];
       const [pm, fm] = mine(earn), [pmE, fmE] = mine(exp);
       return { m, gross: gross(m), earn, exp, act: !!act, sh, pm, fm, pmE, fmE };
     });
-    G[g] = { gc, apps, iv, tot, people, rows };
+    G[g] = { gc, apps, iv, tot, people, partners, pp, poolOn, rows };
   }
   const months = [...new Set(Object.values(G).flatMap((x) => x.rows.map((r) => r.m)))].sort();
   const rows = months.map((m) => {
@@ -243,9 +265,9 @@ function calcRaw() {
     const all = Object.values(by);
     return { m, by, gross: sum(all, (r) => r.gross), earn: sum(all, (r) => r.earn), act: all.some((r) => r.act), pm: sum(all, (r) => r.pm), fm: sum(all, (r) => r.fm), pmE: sum(all, (r) => r.pmE), fmE: sum(all, (r) => r.fmE) };
   });
-  const cf = (r) => !c.cashFrom || r.d >= c.cashFrom;
-  const cin = ledSum((r) => cf(r) && (/^(Other income|New loan)$/.test(r.cat) || isMine(r.cat, 'Return: ') || isMine(r.cat, 'Profit share: ')));
-  const cout = ledSum((r) => cf(r) && (/^(Expense|Loan repayment)/.test(r.cat) || isMine(r.cat, 'Invest: ')));
+  const cfd = cashFromDate(), cf = (r) => !cfd || r.d >= cfd;
+  const cin = ledSum((r) => cf(r) && isIn(r));
+  const cout = ledSum((r) => cf(r) && isOut(r));
   // Your own position (the investor named as you) and everyone else's, so nothing of another investor's is shown as yours.
   const mineIv = sum(Object.values(G), (x) => (x.iv[me] ? x.iv[me].o : 0)), allIv = sum(Object.values(G), (x) => x.tot);
   const myInv = { i: sum(Object.values(G), (x) => (x.iv[me] ? x.iv[me].i : 0)), r: sum(Object.values(G), (x) => (x.iv[me] ? x.iv[me].r : 0)), o: mineIv };
@@ -325,13 +347,13 @@ const ecatPred = (e, m, ps) => (ecatDue(e, m, ps) ? +e.monthly || 0 : 0);
 
 // ---- other earning and one month at a glance --------------------------------
 // Promo spend above what the investors pay for is charged to your cash. Promo is paid in advance: the money for
-// the days it runs in month M leaves your cash promoLead months earlier (Settings, default 1).
+// the days it runs in month M leaves your cash promoLead months earlier (Settings, default 0).
 //   paid(m)     = cash you pay in month m (for promo that runs promoLead months later)
 //   paid.run(m) = promo that RUNS in month m (the days you entered spend for); it was paid earlier
 function promoChargeFn() {
   const c = W.cfg, promoM = {};
   D.daily.forEach((r) => (promoM[mo(r.d)] = (promoM[mo(r.d)] || 0) + (r.web || 0) + (r.push || 0)));
-  const lead = c.promoLead == null ? 1 : Math.max(0, Math.round(+c.promoLead || 0));
+  const lead = Math.max(0, Math.round(+c.promoLead || 0)), cmNow = mo(today());
   const first = Object.keys(promoM).filter((k) => promoM[k] > 0).sort()[0] || null;
   const cum = (m) => sum(Object.keys(promoM).filter((x) => x <= m), (x) => promoM[x]);
   // Promo spend is charged to YOUR cash, except the part covered by investor money you set aside for it (Settings: promo budget
@@ -346,7 +368,8 @@ function promoChargeFn() {
     return (memo[m] = o);
   };
   const run = (m) => over(m) - over(nextM(m, -1));
-  const paid = (m) => run(nextM(m, lead));
+  // Promo of past months is not charged again: if you paid it, it is already in your money out.
+  const paid = (m) => (m < cmNow ? 0 : run(nextM(m, lead)));
   paid.run = run;
   paid.lead = lead;
   return paid;
@@ -394,7 +417,7 @@ function planCalc() {
   const start = c.planStart || cm, N = Math.max(1, Math.min(+c.planMonths || 13, monthsBetween(c.planStart || cm, horizonEnd()) + 1)), known = new Set(ecats().map((e) => e.name));
   const promoCh = promoChargeFn();
   const months = [];
-  let run = +c.open || 0, low = Infinity, firstNeg = null;
+  let run = cashBefore(start), low = Infinity, firstNeg = null;
   for (let i = 0; i < N; i++) {
     const m = nextM(start, i);
     const act = (cat, g) => ledSum((x) => x.cat === cat && mo(x.d) === m && (!g || grpOf(x) === g));
@@ -403,10 +426,11 @@ function planCalc() {
     let pool = 0, prof = 0;
     for (const g of Object.keys(k.G)) {
       const r = k.G[g].rows.find((x) => x.m === m), pa = act('Return: ' + me, g), fa = act('Profit share: ' + me, g);
-      pool += pa > 0 ? pa : r ? r.pm : 0;
-      prof += fa > 0 ? fa : r ? r.fm : 0;
+      // Past months are what you recorded. This month and later: what you recorded, otherwise the forecast.
+      pool += pa > 0 || m < cm ? pa : r ? r.pm : 0;
+      prof += fa > 0 || m < cm ? fa : r ? r.fm : 0;
     }
-    const oiA = act('Other income'), oi = oiA > 0 ? oiA : otherPred(m, pool + prof);
+    const oiA = act('Other income'), oi = oiA > 0 || m < cm ? oiA : otherPred(m, pool + prof);
     const nl = act('New loan'), moneyIn = pool + prof + oi + nl;
     const line = (cat, fc) => (m < cm ? act(cat) : has(cat) ? act(cat) : fc);
     // One line per expense category: what you recorded, otherwise its budget when it is due.
@@ -467,4 +491,4 @@ function compareCalc() {
   return { rows };
 }
 
-export { ledSum, isMine, fcCache, forecastEngine, dayDiff, appModelAt, appContext, buildForecast, FIT, fitCache, fitModel, fitModelRaw, modelParams, calc, calcRaw, loanTotal, loanInfo, loanInfoRaw, EXP, ecats, LIVING, LIVING_SUBS, inLiving, CAT_RULES, catFromNote, LIVING_TONES, groupLiving, catColors, ecatDue, ecatPred, promoChargeFn, otherPred, monthView, planCalc, compareCalc };
+export { groupInvestors, isIn, isOut, cashBefore, cashFromDate, ledSum, isMine, fcCache, forecastEngine, dayDiff, appModelAt, appContext, buildForecast, FIT, fitCache, fitModel, fitModelRaw, modelParams, calc, calcRaw, loanTotal, loanInfo, loanInfoRaw, EXP, ecats, LIVING, LIVING_SUBS, inLiving, CAT_RULES, catFromNote, LIVING_TONES, groupLiving, catColors, ecatDue, ecatPred, promoChargeFn, otherPred, monthView, planCalc, compareCalc };

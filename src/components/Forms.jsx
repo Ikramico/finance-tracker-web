@@ -1,6 +1,6 @@
 import { useState } from 'react';
-import { W, D, AG, ui, setUI } from '../lib/state.js';
-import { api, run, load, loadAgency, saveCfg, toast } from '../lib/actions.js';
+import { W, D, AG, ui, setUI, groupNames, grpOf } from '../lib/state.js';
+import { api, run, load, loadAgency, saveCfg, toast, toStore, wsOfGroup, canWriteGroup } from '../lib/actions.js';
 import { today, nextM, mo } from '../lib/core.js';
 import { EXP, ecats } from '../lib/calc.js';
 import { catName, suggestCat, otherRows, srcName } from '../lib/ledger.js';
@@ -75,7 +75,7 @@ export function ExpForm({ p, e }) {
       await api('POST', `/ws/${W.id}/led`, b);
     }
     await Promise.all([load(), loadAgency()]);
-    finish(p, id ? 'Changes saved' : 'Expense added', { editX: null });
+    finish(p, id ? 'Changes saved' : 'Money out recorded', { editX: null });
   });
   return (
     <>
@@ -89,8 +89,8 @@ export function ExpForm({ p, e }) {
         <label>Date<input type="date" value={d} onChange={(x) => setDate(x.target.value)} /></label>
       </div>
       {showAg ? <AgencyBox ag={ag} /> : null}
-      <button onClick={save}>{e ? 'Save changes' : 'Add expense'}</button>
-      {e && p === 'x' ? <> <button className="g" onClick={() => finish('x', '', { editX: null })}>Cancel</button></> : null}
+      <button onClick={save}>{e ? 'Save changes' : 'Add spending'}</button>
+      {e && p !== 'q' ? <> <button className="g" onClick={() => finish(p, '')}>Cancel</button></> : null}
     </>
   );
 }
@@ -109,7 +109,7 @@ export function EarnForm({ p, e }) {
     if (id) await api('PUT', `/ws/${W.id}/led/${id}`, b);
     else await api('POST', `/ws/${W.id}/led`, b);
     await load();
-    finish(p, id ? 'Changes saved' : 'Earning added', { editE: null });
+    finish(p, id ? 'Changes saved' : 'Money in recorded', { editE: null });
   });
   return (
     <>
@@ -123,18 +123,18 @@ export function EarnForm({ p, e }) {
         <label>Note<input value={note} onChange={(x) => setNote(x.target.value)} /></label>
         <label>Date<input type="date" value={d} onChange={(x) => setDate(x.target.value)} /></label>
       </div>
-      <button onClick={save}>{e ? 'Save changes' : 'Add earning'}</button>
-      {e && p === 'e' ? <> <button className="g" onClick={() => finish('e', '', { editE: null })}>Cancel</button></> : null}
+      <button onClick={save}>{e ? 'Save changes' : 'Add income'}</button>
+      {e && p !== 'q' ? <> <button className="g" onClick={() => finish(p, '')}>Cancel</button></> : null}
     </>
   );
 }
 
 // ---- loans: a payment, or money you borrowed -----------------------------------------------
 // Used on the Loans page (l) and in the + sheet (q).
-export function LoanForm({ p, e }) {
+export function LoanForm({ p, e, only }) {
   const names = W.cfg.loans.map((l) => l.name);
   const known = e && names.find((n) => n.toLowerCase() === (e.party || '').trim().toLowerCase());
-  const [type, setType] = useState(e ? e.cat : names.length ? 'Loan repayment' : 'New loan');
+  const [type, setType] = useState(e ? e.cat : only === 'borrow' ? 'New loan' : only === 'repay' ? 'Loan repayment' : names.length ? 'Loan repayment' : 'New loan');
   const [sel, setSel] = useState(e ? known || '__new' : names[0] || '__new'), [ln, setLn] = useState(e && !known ? e.party || '' : '');
   const [amt, setAmt] = useState(e ? String(e.amt) : ''), [note, setNote] = useState(e ? e.note || '' : ''), [d, setDate] = useState(e ? e.d : today());
   const isNew = type === 'New loan';
@@ -159,12 +159,12 @@ export function LoanForm({ p, e }) {
   return (
     <>
       <div className="stack">
-        <label>What happened?
+        {only ? null : <label>What happened?
           <select value={type} onChange={(x) => onType(x.target.value)}>
             <option value="Loan repayment">I paid back</option>
             <option value="New loan">I borrowed</option>
           </select>
-        </label>
+        </label>}
         <label>Loan
           <select value={sel} onChange={(x) => setSel(x.target.value)}>
             {names.map((n) => <option key={n}>{n}</option>)}
@@ -177,7 +177,64 @@ export function LoanForm({ p, e }) {
         <label>Date<input type="date" value={d} onChange={(x) => setDate(x.target.value)} /></label>
       </div>
       <button onClick={save}>{e ? 'Save changes' : 'Save'}</button>
-      {e && p === 'l' ? <> <button className="g" onClick={() => finish('l', '', { editLn: null })}>Cancel</button></> : null}
+      {e && p !== 'q' ? <> <button className="g" onClick={() => finish(p, '')}>Cancel</button></> : null}
+    </>
+  );
+}
+
+// Return or profit paid to you, or your own money put into a group. It belongs to the group (shared groups keep it there).
+const GROUP_KIND = { return: ['Return: ', 'Return received', 'Add return'], profit: ['Profit share: ', 'Profit share received', 'Add profit share'], invest: ['Invest: ', 'My money invested', 'Add investment'] };
+export function GroupMoneyForm({ p, e, kind }) {
+  const gn = groupNames().filter(canWriteGroup), [pre, , btn] = GROUP_KIND[kind];
+  const [g, setG] = useState(e ? grpOf(e) : gn[0]);
+  const [amt, setAmt] = useState(e ? String(e.amt) : ''), [note, setNote] = useState(e ? e.note || '' : ''), [d, setDate] = useState(e ? e.d : today());
+  const save = run(async () => {
+    const a = +amt;
+    if (!(a > 0)) throw new Error('Enter an amount above zero.');
+    if (!g) throw new Error('You can only view your groups.');
+    const b = { d, cat: toStore(pre + W.cfg.me, g), amt: a, note, party: '', grp: g };
+    if (e) await api('PUT', `/ws/${e.shared ? e.ws : W.id}/led/${e.id}`, b);
+    else await api('POST', `/ws/${wsOfGroup(g)}/led`, b);
+    await load();
+    finish(p, e ? 'Changes saved' : 'Saved');
+  });
+  return (
+    <>
+      <div className="stack">
+        {gn.length > 1 ? <label>Group<select value={g} onChange={(x) => setG(x.target.value)}>{gn.map((x) => <option key={x}>{x}</option>)}</select></label> : null}
+        <label>Amount<input type="number" step="any" inputMode="decimal" autoFocus={p === 'q'} value={amt} onChange={(x) => setAmt(x.target.value)} onKeyDown={(x) => x.key === 'Enter' && save()} /></label>
+        <label>Note<input value={note} onChange={(x) => setNote(x.target.value)} /></label>
+        <label>Date<input type="date" value={d} onChange={(x) => setDate(x.target.value)} /></label>
+      </div>
+      <button onClick={save}>{e ? 'Save changes' : btn}</button>{e && p !== 'q' ? <> <button className="g" onClick={() => finish(p, '')}>Cancel</button></> : null}
+      <p><small>{kind === 'invest' ? 'Only money paid from your own cash. Money other people invested, or that a loan paid for, is recorded under Investments › Money and does not change your cash.' : 'Only money paid to you. What other investors received is recorded under Investments › Money.'}</small></p>
+    </>
+  );
+}
+
+// One form with a type picker: what kind of money came in / went out.
+const IN_TYPES = [['income', 'Income'], ['return', 'Return'], ['profit', 'Profit share'], ['loan', 'Loan received']];
+const OUT_TYPES = [['spend', 'Spending'], ['loan', 'Loan payment'], ['invest', 'Investment']];
+const inType = (c) => (!c || c === 'Other income' ? 'income' : c === 'New loan' ? 'loan' : c.startsWith('Return:') ? 'return' : 'profit');
+const outType = (c) => (!c || c.startsWith(EXP) ? 'spend' : c === 'Loan repayment' ? 'loan' : 'invest');
+function TypeTabs({ list, value, onPick, locked }) {
+  return <div className="tabs2" style={{ marginBottom: 12 }}>{list.map(([k, v]) => <button key={k} type="button" className={value === k ? 'on' : ''} disabled={locked && value !== k} onClick={() => onPick(k)}>{v}</button>)}</div>;
+}
+export function MoneyInForm({ p, e }) {
+  const [t, setT] = useState(inType(e && e.cat)), k = (e ? e.id : 'n') + ui.fk + t;
+  return (
+    <>
+      <TypeTabs list={IN_TYPES} value={t} onPick={setT} locked={!!e} />
+      {t === 'income' ? <EarnForm key={k} p={p} e={e} /> : t === 'loan' ? <LoanForm key={k} p={p} e={e} only="borrow" /> : <GroupMoneyForm key={k} p={p} e={e} kind={t} />}
+    </>
+  );
+}
+export function MoneyOutForm({ p, e }) {
+  const [t, setT] = useState(outType(e && e.cat)), k = (e ? e.id : 'n') + ui.fk + t;
+  return (
+    <>
+      <TypeTabs list={OUT_TYPES} value={t} onPick={setT} locked={!!e} />
+      {t === 'spend' ? <ExpForm key={k} p={p} e={e} /> : t === 'loan' ? <LoanForm key={k} p={p} e={e} only="repay" /> : <GroupMoneyForm key={k} p={p} e={e} kind="invest" />}
     </>
   );
 }
@@ -211,15 +268,16 @@ export function PassCard() {
 export function Sheet() {
   const kind = ui.sheet;
   if (!kind) return null;
-  const forms = { exp: <ExpForm key={'q' + ui.fk} p="q" />, earn: <EarnForm key={'q' + ui.fk} p="q" />, loan: <LoanForm key={'q' + ui.fk} p="q" /> };
+  const out = kind === 'exp' || kind === 'loan';
   return (
     <div className="sheetbg" onClick={closeAdd}>
       <div className="sheetc" onClick={(e) => e.stopPropagation()}>
         <div className="hd"><b className="big">Add</b><button className="g" onClick={closeAdd}>Close</button></div>
         <div className="tabs2">
-          {[['exp', 'Expense'], ['earn', 'Earning'], ['loan', 'Loan']].map(([k, v]) => <button key={k} className={kind === k ? 'on' : ''} onClick={() => setUI({ sheet: k })}>{v}</button>)}
+          <button className={out ? '' : 'on'} onClick={() => setUI({ sheet: 'earn' })}>Money in</button>
+          <button className={out ? 'on' : ''} onClick={() => setUI({ sheet: 'exp' })}>Money out</button>
         </div>
-        {forms[kind]}
+        {out ? <MoneyOutForm key={'qo' + ui.fk} p="q" e={null} /> : <MoneyInForm key={'qi' + ui.fk} p="q" e={null} />}
       </div>
     </div>
   );

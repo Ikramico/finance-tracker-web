@@ -1,4 +1,4 @@
-import { D, ui, setUI, groupNames, grpOf } from '../../lib/state.js';
+import { D, W, ui, setUI, groupNames, grpOf } from '../../lib/state.js';
 import { f, sum, mo, pct, mlabel, today } from '../../lib/core.js';
 import { PAL } from '../../lib/theme.js';
 import { calc, ledSum } from '../../lib/calc.js';
@@ -72,6 +72,27 @@ function Timeline() {
   );
 }
 
+// Who gets what: each investor's money, how much is still to come back, their part of the return pool and their profit %.
+function Shares({ g, k }) {
+  const t = k.G[g], gc = t.gc, pp = t.pp;
+  const rows = t.people.map((n) => {
+    const v = t.iv[n] || { i: 0, r: 0, o: 0 }, p = t.partners.find((x) => x[0] === n);
+    return { n, ...v, pool: t.tot ? v.o / t.tot : 0, profit: p ? (+p[1] || 0) / pp : 0, isInv: !!t.iv[n] };
+  });
+  const noProfit = rows.filter((r) => r.isInv && !r.profit).map((r) => r.n);
+  return (
+    <>
+      <table className="n"><tbody>
+        <tr><th>Person</th><th>Invested</th><th>Returned</th><th>Still to recover</th><th>Share of return pool</th><th>Profit share</th></tr>
+        {rows.map((r) => <tr key={r.n}><td>{r.n}{r.n === W.cfg.me ? <> <span className="tag">you</span></> : null}</td><td>{f(r.i)}</td><td>{f(r.r)}</td><td>{f(r.o)}</td><td>{r.isInv ? pct(r.pool) : ''}</td><td>{pct(r.profit)}</td></tr>)}
+        <tr className="tot"><td>Total</td><td>{f(sum(rows, (r) => r.i))}</td><td>{f(sum(rows, (r) => r.r))}</td><td>{f(t.tot)}</td><td>{t.tot ? '100.0%' : ''}</td><td>{pct(sum(rows, (r) => r.profit))}</td></tr>
+      </tbody></table>
+      <small>Of every 100 the platform pays: {Math.round(t.poolOn * 100)} goes to the investors’ return pool, split by “still to recover” (until the money is paid back), and {Math.round((1 - t.poolOn) * 100)} is profit, split by profit share. The platform pays {(gc.share * 100).toFixed(2)}% of app revenue as earning.</small>
+      {noProfit.length ? <p className="neg"><small>{noProfit.join(', ')} {noProfit.length > 1 ? 'have' : 'has'} money in this group but no profit share. Set it in Groups &amp; apps › People and percentages.</small></p> : null}
+    </>
+  );
+}
+
 function Section({ g, k }) {
   const S = (fn) => ledSum((r) => grpOf(r) === g && fn(r));
   const t = k.G[g], names = t.people;
@@ -87,11 +108,14 @@ function Section({ g, k }) {
   const lines = [['Total invested', 'i'], ['of which loan-funded', 'loan'], ['Return investment received', 'ret'], ['Still to recover', 'o'], ['Profit share received', 'prof'], ['Net position (returns + profit − invested)', 'net']];
   return (
     <div className="c w"><b>{g}</b> <small>{t.apps.join(', ') || 'no apps'}</small>
+      <Shares g={g} k={k} />
+      <details><summary>Totals by person</summary>
       <table className="n"><tbody>
         <tr><th></th>{rows.map((r) => <th key={r.n}>{r.n}</th>)}<th>Total</th></tr>
         {lines.map(([l, key]) => <tr key={key}><td>{l}</td>{rows.map((r) => <td key={r.n} className={r[key] < 0 ? 'neg' : ''}>{f(r[key])}</td>)}<td>{f(T0(key))}</td></tr>)}
         <tr><td>Share of the outstanding amount</td>{rows.map((r) => <td key={r.n}>{pct(r.sh)}</td>)}<td>{t.tot ? '100.0%' : ''}</td></tr>
       </tbody></table>
+      </details>
       <details><summary>Month by month</summary>
         <table className="n"><tbody>
           <tr><th>Month</th>{rows.map((r) => [<th key={r.n + 'i'}>{r.n}<br />invested</th>, <th key={r.n + 'r'}>{r.n}<br />returned</th>, <th key={r.n + 'p'}>{r.n}<br />profit</th>])}</tr>

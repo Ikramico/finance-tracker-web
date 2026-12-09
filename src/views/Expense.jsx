@@ -4,13 +4,13 @@ import { api, run, load, delL, toast } from '../lib/actions.js';
 import { f, bdt, sum, mo, today, nextM, mlabel, monthDays, pct } from '../lib/core.js';
 import { PAL } from '../lib/theme.js';
 import { LIVING, ecats, inLiving, groupLiving, catColors, ecatPred, monthView, EXP } from '../lib/calc.js';
-import { expRows, catName, livingStray } from '../lib/ledger.js';
+import { expRows, catName, livingStray, outRows, outLabel } from '../lib/ledger.js';
 import { editRow } from '../lib/nav.js';
 import ChartBox from '../components/ChartBox.jsx';
-import { Tile, Paged, LR } from '../components/ui.jsx';
+import { Tile, Paged, LR, CashMath } from '../components/ui.jsx';
 import { isPro } from '../lib/plan.js';
 import { expenseSuggestions } from '../lib/suggest.js';
-import { ExpForm, PassCard } from '../components/Forms.jsx';
+import { MoneyOutForm, PassCard } from '../components/Forms.jsx';
 
 // Expense: money out. Each entry has one category; the categories (with a monthly budget) are managed here.
 
@@ -110,46 +110,50 @@ function Suggestions() {
 
 export default function Expense() {
   const xf = ui.xf, cm = mo(today()), ps = W.cfg.planStart || cm, sel = xf.m && xf.m !== 'all' ? xf.m : cm, cats = ecats();
-  const mv = monthView(sel), spent = sum(expRows(sel), (r) => r.amt), budget = mv.predExp - mv.promo;
+  const mv = monthView(sel), spent = sum(expRows(sel), (r) => r.amt), budget = mv.predExp - mv.promo, outTotal = sum(outRows(sel), (r) => r.amt);
   const days = sel === cm ? +today().slice(8) : monthDays(sel);
-  const months = [...new Set([cm, ...expRows().map((r) => mo(r.d))])].sort().reverse();
+  const months = [...new Set([cm, ...outRows().map((r) => mo(r.d))])].sort().reverse();
   const q = xf.q.trim().toLowerCase();
-  const shown = expRows(xf.m === 'all' ? '' : sel).filter((r) => (!xf.c || (xf.c === 'Living' ? inLiving(catName(r)) : catName(r) === xf.c)) && (!q || (r.note || '').toLowerCase().includes(q)));
+  const inCat = (r) => !xf.c || (xf.c === 'Living' ? r.cat.startsWith(EXP) && inLiving(catName(r)) : outLabel(r) === xf.c);
+  const shown = outRows(xf.m === 'all' ? '' : sel).filter((r) => inCat(r) && (!q || (r.note || '').toLowerCase().includes(q)));
   const e = ui.editX && D.led.find((r) => r.id === ui.editX);
   const nStray = livingStray().length;
   const setX = (patch) => setUI({ xf: { ...xf, ...patch } });
 
   // charts
   const by = {};
-  expRows(sel).forEach((r) => (by[catName(r)] = (by[catName(r)] || 0) + r.amt));
+  outRows(sel).forEach((r) => (by[outLabel(r)] = (by[outLabel(r)] || 0) + r.amt));
   const ent = groupLiving(Object.entries(by).sort((a, b) => b[1] - a[1]));
   const ms = [...Array(6)].map((_, i) => nextM(sel, i - 5));
 
   return (
     <>
+      <CashMath />
       <div className="stats">
-        <Tile l={'Spent in ' + mlabel(sel)} v={spent} s="recorded expenses" />
+        <Tile l={'Money out in ' + mlabel(sel)} v={outTotal} s="spending, loan payments, my investments" />
+        <Tile l="Spending" v={spent} s="recorded in categories" />
         <Tile l={'Budget for ' + mlabel(sel)} v={budget} s={cats.length ? 'sum of category budgets due' : 'set budgets below'} ratio={budget > 0 ? spent / budget : null} />
         <Tile l={budget - spent >= 0 ? 'Left in budget' : 'Over budget'} v={budget - spent} s={budget ? pct(spent / budget) + ' used' : ''} />
-        <Tile l="Per day" v={days ? spent / days : 0} s="average so far" />
+        <Tile l="Loan payments" v={mv.actLoans} s={'planned ' + bdt(mv.predLoans)} />
+        <Tile l="My money invested" v={mv.actOwn} s="paid from my cash" />
       </div>
       {nStray ? <div className="note">{nStray} entr{nStray > 1 ? 'ies are' : 'y is'} in “Living, not itemised” but {nStray > 1 ? 'have' : 'has'} a category of its own by the note (like Groceries or Rent & utilities). <button onClick={sortLiving}>Move {nStray > 1 ? 'them' : 'it'}</button></div> : null}
       <div className="side2">
         <div>
-          <div className="c"><b>{e ? 'Edit expense' : 'Add expense'}</b><ExpForm key={'x' + (ui.editX || '') + ui.fk} p="x" e={e || null} /></div>
+          <div className="c"><b>{e ? 'Edit money out' : 'Add money out'}</b><MoneyOutForm key={'x' + (ui.editX || '') + ui.fk} p="x" e={e || null} /></div>
           <PassCard />
         </div>
         <div>
           <div className="cols">
             <div className="c">
-              <div className="hd"><b>Where it went</b>
+              <div className="hd"><b>Where the money went</b>
                 <select value={sel} onChange={(x) => setX({ m: x.target.value, c: '' })}>{months.map((m) => <option key={m} value={m}>{mlabel(m)}</option>)}</select>
               </div>
               <ChartBox type="doughnut" options={{ cutout: '62%' }} pick={(p) => setX({ c: xf.c === p.label ? '' : p.label })}
                 data={{ labels: ent.map((x) => x[0]), datasets: [{ data: ent.map((x) => x[1]), backgroundColor: catColors(ent.map((x) => x[0])), borderWidth: 0 }] }} />
               <small>Tap a slice to filter the list.</small>
             </div>
-            <div className="c"><b>Budget and spending</b>
+            <div className="c"><b>Spending: budget and actual</b>
               <ChartBox type="bar" pick={(p) => setX({ m: p.label, c: '' })} data={{ labels: ms, datasets: [
                 { label: 'Predicted', data: ms.map((m) => sum(ecats(), (c) => ecatPred(c, m, ps))), backgroundColor: PAL[2], borderRadius: 4 },
                 { label: 'Actual', data: ms.map((m) => sum(expRows(m), (r) => r.amt)), backgroundColor: PAL[4], borderRadius: 4 }] }} />
@@ -157,7 +161,7 @@ export default function Expense() {
             </div>
           </div>
           <div className="c w">
-            <div className="hd"><b>Expenses</b>
+            <div className="hd"><b>All money out</b>
               <span>
                 <select value={xf.m === 'all' ? 'all' : sel} onChange={(x) => setX({ m: x.target.value })}>
                   <option value="all">All months</option>
@@ -167,14 +171,16 @@ export default function Expense() {
                   <option value="">All categories</option>
                   <option value="Living">Living (all lines)</option>
                   {cats.map((x) => <option key={x.id}>{x.name}</option>)}
+                  <option>Loan payment</option>
+                  <option>Invested (my money)</option>
                 </select>
                 <SearchBox value={xf.q} onCommit={(v) => setX({ q: v })} />
               </span>
             </div>
             <small>{shown.length} entries, total {f(sum(shown, (r) => r.amt))}</small>
-            <Paged id="exp" rows={shown} empty={<p>No expenses for this filter.</p>}>
+            <Paged id="exp" rows={shown} empty={<p>Nothing for this filter.</p>}>
               {(r) => (
-                <LR key={r.id} pill={catName(r)} title={r.note} small={r.d + (D.agl.some((x) => x.src == r.id) ? ' · in the Agency book' : '')} amt={r.amt}>
+                <LR key={r.id} pill={outLabel(r)} title={<>{r.cat.startsWith('Loan') ? r.party || '' : r.cat.startsWith('Invest') ? r.grp || '' : ''}{r.note ? (r.cat.startsWith(EXP) ? '' : ' · ') + r.note : ''}</>} small={r.d + (D.agl.some((x) => x.src == r.id) ? ' · in the Agency book' : '')} amt={r.amt}>
                   <button className="g" onClick={() => editRow('editX', r.id)}>Edit</button> <button className="d" onClick={() => delL(r.id)}>Delete</button>
                 </LR>
               )}

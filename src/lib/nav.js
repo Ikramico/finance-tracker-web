@@ -24,6 +24,6 @@ export const editRow = (key, id) => {
 // After saving: close the quick-add sheet (prefix q), clear the row being edited, reset the forms and say so.
 export const finish = (p, msg, clear = {}) => {
   ui.fk++;
-  setUI({ ...(p === 'q' ? { sheet: null } : {}), ...clear });
+  setUI({ ...(p === 'q' ? { sheet: null } : {}), editX: null, editE: null, editLn: null, editB: null, ...clear });
   toast(msg);
 };

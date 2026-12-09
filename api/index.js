@@ -44,6 +44,8 @@ const init = () =>
     // 002_other_earning.sql
     await Q('create table if not exists osrc(id serial primary key, ws int not null, name text not null, monthly double precision default 0, from_m text, to_m text, unique (ws, name))');
     await Q('create index if not exists led_ws_cat_d on led(ws, cat, d)');
+    // 006_import_sync.sql
+    await Q('alter table led add column if not exists src text');
     // 005_sharing_and_plans.sql
     await Q("alter table ws add column if not exists kind text not null default 'personal'");
     await Q("create table if not exists ws_m(ws int not null, uid int not null, who text not null, role text not null default 'editor', primary key (ws, uid))");
@@ -352,6 +354,7 @@ app.post('/api/ws/:id/led', edit, wrap(async (req, res) => {
 }));
 
 app.put('/api/ws/:id/led/:lid', edit, wrap(async (req, res) => {
+  await Q('update led set src = null where id = $1 and ws = $2', [req.params.lid, req.w.id]);
   const { d, cat, amt, note, party, grp } = req.body;
   if (!/^\d+$/.test(req.params.lid)) return res.sendStatus(404);
   if (!isDate(d) || !(+amt > 0)) return fail(res, 400, 'Date and a positive amount are required');
@@ -449,8 +452,9 @@ app.post('/api/ws/:id/import', own, wrap(async (req, res) => {
   const { replace, daily = [], led = [], base = [], osrc, ecat } = req.body;
   const hasO = Array.isArray(osrc), hasE = Array.isArray(ecat);
   if ([daily, led, base, ...(hasO ? [osrc] : []), ...(hasE ? [ecat] : [])].some((x) => !Array.isArray(x) || x.length > LIMIT)) return fail(res, 400, `Send at most ${LIMIT} rows per kind per request`);
-  const id = req.w.id;
-  if (replace) {
+  const id = req.w.id, sync = !!req.body.sync;
+  let ledStats = null;
+  if (replace && !sync) {
     await Q('delete from agtx where src in (select id from led where ws = $1)', [id]);
     for (const t of ['daily', 'led', 'base']) await Q(`delete from ${t} where ws = $1`, [id]);
     if (hasO) await Q('delete from osrc where ws = $1', [id]);
@@ -468,12 +472,35 @@ app.post('/api/ws/:id/import', own, wrap(async (req, res) => {
     );
 
   const ll = led.filter((r) => isDate(r.d) && r.cat && +r.amt > 0);
-  if (ll.length)
+  const ins = async (rows, src) => {
+    if (!rows.length) return;
     await Q(
-      `insert into led(ws, d, cat, amt, note, party, link, grp)
-       select $1::int, d, cat, amt, note, party, null, grp from unnest($2::text[], $3::text[], $4::float8[], $5::text[], $6::text[], $7::text[]) as t(d, cat, amt, note, party, grp)`,
-      [id, ll.map((r) => r.d), ll.map((r) => text(r.cat, 100)), ll.map((r) => +r.amt), ll.map((r) => text(r.note, 300)), ll.map((r) => text(r.party, 100)), ll.map((r) => text(r.grp, 100))]
+      `insert into led(ws, d, cat, amt, note, party, link, grp, src)
+       select $1::int, d, cat, amt, note, party, null, grp, $8 from unnest($2::text[], $3::text[], $4::float8[], $5::text[], $6::text[], $7::text[]) as t(d, cat, amt, note, party, grp)`,
+      [id, rows.map((r) => r.d), rows.map((r) => text(r.cat, 100)), rows.map((r) => +r.amt), rows.map((r) => text(r.note, 300)), rows.map((r) => text(r.party, 100)), rows.map((r) => text(r.grp, 100)), src]
     );
+  };
+  if (sync) {
+    // Match each Excel row to an entry that is already here (same date, category and amount, one for one).
+    const key = (r) => r.d + '|' + r.cat + '|' + Math.round(+r.amt * 100);
+    const have = await Q('select id, d, cat, amt, src from led where ws = $1', [id]), pool = new Map();
+    have.forEach((r) => pool.set(key(r), [...(pool.get(key(r)) || []), r]));
+    const fresh = [], matched = [];
+    for (const r of ll) {
+      const hit = (pool.get(key({ d: r.d, cat: text(r.cat, 100), amt: r.amt })) || []).shift();
+      if (hit) matched.push({ id: hit.id, r });
+      else fresh.push(r);
+    }
+    const gone = have.filter((r) => r.src === 'xlsx' && !matched.some((m) => m.id === r.id)).map((r) => r.id);
+    if (gone.length) {
+      await Q('delete from agtx where src = any($1::int[])', [gone]);
+      await Q('delete from led where id = any($1::int[])', [gone]);
+    }
+    for (const m of matched) await Q('update led set note = $1, party = $2, grp = $3, src = \'xlsx\' where id = $4 and (src is null or src = \'xlsx\')', [text(m.r.note, 300), text(m.r.party, 100), text(m.r.grp, 100), m.id]);
+    await ins(fresh, 'xlsx');
+    const remaining = have.filter((r) => !gone.includes(r.id) && !matched.some((m) => m.id === r.id));
+    ledStats = { added: fresh.length, matched: matched.length, removed: gone.length, kept: remaining.length };
+  } else await ins(ll, req.body.src || null);
 
   const bl = dedupe(base.filter((r) => isDate(r.d) && r.app && numOrNull(r.rev) != null), (r) => r.d + '|' + r.app);
   if (bl.length)
@@ -499,7 +526,7 @@ app.post('/api/ws/:id/import', own, wrap(async (req, res) => {
        on conflict(ws, name) do update set monthly = excluded.monthly, every_n = excluded.every_n, start_m = excluded.start_m, pos = excluded.pos`,
       [id, el.map((r) => text(r.name, 80)), el.map((r) => numOrNull(r.monthly) ?? 0), el.map((r) => Math.max(1, Math.round(numOrNull(r.every_n) ?? 1))), el.map((r) => isMonth(r.start_m)), el.map((_, i) => i + 1)]
     );
-  res.json({ daily: dl.length, led: ll.length, base: bl.length, osrc: ol.length, ecat: el.length });
+  res.json({ daily: dl.length, led: ll.length, base: bl.length, osrc: ol.length, ecat: el.length, sync: ledStats });
 }));
 
 // ---- shared groups ------------------------------------------------------------

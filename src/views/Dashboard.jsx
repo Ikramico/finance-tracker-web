@@ -2,7 +2,7 @@ import { Fragment } from 'react';
 import { D, W, ui } from '../lib/state.js';
 import { f, bdt, pct, sum, mo, today, add, nextM, mlabel, fmtK, monthTitle } from '../lib/core.js';
 import { PAL } from '../lib/theme.js';
-import { calc, monthView, planCalc, loanInfo, inLiving, LIVING, groupLiving, catColors } from '../lib/calc.js';
+import { calc, monthView, planCalc, loanInfo, inLiving, LIVING, groupLiving, catColors, cashFromDate } from '../lib/calc.js';
 import { otherBySource, otherRows } from '../lib/ledger.js';
 import { go, goBd, goExp } from '../lib/nav.js';
 import ChartBox from '../components/ChartBox.jsx';
@@ -17,8 +17,8 @@ import { OtherChart } from './Earning.jsx';
 function Welcome() {
   const steps = [
     ['Record an investment', 'Money you put into something, and what it pays back or earns for you.', () => goBd('money'), 'Add investment'],
-    ['Add your earning sources', 'A job, freelance, a shop: the amount you expect each month. This is what the plan predicts from.', () => go('other'), 'Add a source'],
-    ['Check your budgets', 'Rent, food, transport and more already have starter categories. Set what you plan to spend.', () => go('exp'), 'Open expenses'],
+    ['Add your money in', 'A job, freelance, a shop: the amount you expect each month. This is what the plan predicts from.', () => go('other'), 'Add a source'],
+    ['Check your budgets', 'Rent, food, transport and more already have starter categories. Set what you plan to spend.', () => go('exp'), 'Open money out'],
   ];
   return (
     <>
@@ -72,7 +72,7 @@ function ThisMonth({ cm }) {
     <>
       <SH title={monthTitle(cm)} sub="Predicted comes from the forecast and your budgets. Actual is what you have recorded so far." />
       <div className="stats">
-        <Tile l="Cash in hand" v={k.cash} s={cash + ' · in ' + bdt(k.cin) + ', out ' + bdt(k.cout) + (W.cfg.cashFrom ? ' since ' + W.cfg.cashFrom : '')} />
+        <Tile l="Cash in hand" v={k.cash} s={'Opening ' + bdt(+W.cfg.open || 0) + ' + in ' + bdt(k.cin) + ' − out ' + bdt(k.cout) + (cashFromDate() ? ' since ' + cashFromDate() : '') + '. ' + cash} />
         <PA l="My investment return" p={v.predRet} a={v.actRet} extra={'my part still to recover ' + bdt(k.myOut)} />
         <PA l="Earning from BDApps" p={v.predApps} a={v.actApps} />
         <PA l="Earning from other sources" p={v.predOther} a={v.actOther} />
@@ -168,7 +168,7 @@ function OtherSection({ cm }) {
   const v = monthView(cm), by = otherBySource(cm);
   return (
     <>
-      <SH title="Other earning" sub="Money that does not come from the apps."><button className="g" onClick={() => go('other')}>Open Other earning</button></SH>
+      <SH title="Other money in" sub="Income that does not come from your investments."><button className="g" onClick={() => go('other')}>Open Money in</button></SH>
       <div className="stats">
         <Tile l="Predicted this month" v={v.predOther} s={(D.osrc || []).length ? 'from your sources' : 'estimate from Settings'} />
         <Tile l="Recorded this month" v={v.actOther} s="so far" />

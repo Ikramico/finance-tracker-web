@@ -62,7 +62,26 @@ The server creates and fills its tables on the first request, so deploying is en
 - `lib/core.js` helpers and workspace defaults; `lib/state.js` shared state and the `useStore` hook; `lib/actions.js` API client, load/save.
 - `lib/calc.js` forecast, earning split, loans, plan (unchanged logic); `lib/agency.js`, `lib/excel.js`, `lib/sheet.js` Excel and agency logic; `lib/ledger.js` ledger helpers.
 - `views/` one component per tab; `components/` charts, forms, shared pieces.
-- Database setup is in `sql/`; the API creates and updates required tables on startup.
+- Database and API are unchanged: the `sql/` files and `api/index.js` are the same as before.
+
+## How the cash maths works
+
+- **Money in:** other income, loans you took, returns and profit paid to you.
+- **Money out:** spending, loan payments, and your own money you invested.
+- **Cash in hand = opening cash + money in − money out**, counted from the plan start month. The Money in and Money out tabs show this line with the numbers.
+- Investments made by other people, and investments paid for with a loan, never change your cash. A loan-funded investment is paid back through the loan instalments (money out).
+- Past months show only what was recorded. This month and later use what you recorded, otherwise the forecast and your budgets. Promo you type on Daily is charged to your cash from this month on, except the part investors paid for (Settings › Promo money already paid by investors).
+- Loans: what is still owed is spread evenly from this month to the last month.
+- Everyone who has an investment or return in a group (even if missing from its people list) gets a share of the return pool, split by "still to recover". Profit is split by the profit % set under Groups & apps › People and percentages.
+
+## Importing the Excel again
+
+An Excel import is a sync, not a wipe. Money entries are matched one for one by date, category and amount.
+- Entries already in the app that match are kept.
+- New rows in the file are added.
+- Entries that came from an earlier import and are no longer in the file are removed.
+- **Entries that exist only in the app are never deleted**, and an entry you edit in the app is yours from then on.
+- You see these counts before anything is saved. Migration: `sql/006_import_sync.sql` (`led.src`).
 
 ## Sharing
 

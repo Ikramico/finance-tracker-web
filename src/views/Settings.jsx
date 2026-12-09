@@ -1,14 +1,14 @@
 import { useState } from 'react';
 import { W, ME, SHARED, logout } from '../lib/state.js';
-import { api, run, saveCfg, saveGroupCfg, joinCode } from '../lib/actions.js';
+import { api, run, saveCfg, saveGroupCfg, joinCode, toast } from '../lib/actions.js';
 import { LIMITS, limits, planName } from '../lib/plan.js';
 import { f } from '../lib/core.js';
 import { go } from '../lib/nav.js';
-import { readImportFile, runImport, exportXlsx, exportJson, freezeBase } from '../lib/excel.js';
+import { readImportFile, runImport, previewSync, exportXlsx, exportJson, freezeBase } from '../lib/excel.js';
 
 // Settings: data tools (import, export, backup), cash plan and forecast tuning.
 function ImportCard({ imp, onCancel, onDone }) {
-  const [replace, setReplace] = useState(true), [useCfg, setUseCfg] = useState(true);
+  const [replace, setReplace] = useState(imp.json), [useCfg, setUseCfg] = useState(true);
   const by = {};
   imp.led.forEach((r) => {
     const k = r.cat.replace(/: .*/, '');
@@ -16,23 +16,35 @@ function ImportCard({ imp, onCancel, onDone }) {
     by[k][0]++;
     by[k][1] += r.amt;
   });
+  const pv = imp.json ? null : previewSync(imp);
   const go2 = run(async () => {
-    if (replace && !confirm('This replaces all daily, ledger and baseline data in "' + W.name + '". Continue?')) return;
-    await runImport(imp, replace, useCfg);
+    if (imp.json && replace && !confirm('This replaces all daily, ledger and baseline data in "' + W.name + '" with the backup. Continue?')) return;
+    const st = await runImport(imp, replace, useCfg);
+    toast(imp.json ? 'Backup restored' : `Synced: ${st.added} new, ${st.matched} already there, ${st.removed} removed, ${st.kept} kept`);
     onDone();
   });
   return (
     <div className="c" style={{ borderColor: 'var(--g)' }}><b>Ready to import</b>
-      <p>{imp.daily.length} daily rows, {imp.led.length} ledger entries, {imp.base.length} baseline forecast rows{imp.apps.length ? ', apps: ' + imp.apps.join(', ') : ''}.</p>
+      <p>{imp.daily.length} daily rows, {imp.led.length} money entries, {imp.base.length} baseline forecast rows{imp.apps.length ? ', apps: ' + imp.apps.join(', ') : ''}.</p>
       <div className="w"><table className="n"><tbody>
-        <tr><th>Ledger type</th><th>Entries</th><th>Amount</th></tr>
+        <tr><th>Entry type</th><th>Entries</th><th>Amount</th></tr>
         {Object.entries(by).map(([k, v]) => <tr key={k}><td>{k}</td><td>{v[0]}</td><td>{f(v[1])}</td></tr>)}
       </tbody></table></div>
+      {pv ? (
+        <div className="note" style={{ margin: '10px 0' }}>
+          <b>What will happen to your money entries</b>
+          <p><small>{pv.fresh} new from the file · {pv.matched} already in the app (same date, category and amount, kept as they are) · {pv.removed} that came from an earlier import and are no longer in the file (removed) · <b>{pv.kept} entered only in the app (kept, never deleted)</b>.</small></p>
+          {pv.keptRows.length ? <details><summary>Entries that stay because they are only in the app</summary>
+            <table className="n"><tbody>{pv.keptRows.map((r) => <tr key={r.id}><td>{r.d}</td><td>{r.cat}</td><td>{f(r.amt)}</td></tr>)}</tbody></table>
+            {pv.kept > pv.keptRows.length ? <small>and {pv.kept - pv.keptRows.length} more</small> : null}
+          </details> : null}
+        </div>
+      ) : null}
       {imp.skipped.length ? <><small>{imp.skipped.length} rows were left out ({[...new Set(imp.skipped.map((s) => s.why))].join('; ')}).</small><br /></> : null}
       {imp.warnings.map((w, i) => <p key={i} className="neg">{w}</p>)}
-      <label className="ck"><input type="checkbox" checked={replace} onChange={(e) => setReplace(e.target.checked)} /> Replace everything in this workspace (untick to add to it; ledger entries would double if already imported)</label>
-      <label className="ck"><input type="checkbox" checked={useCfg} onChange={(e) => setUseCfg(e.target.checked)} /> Also apply the settings from the file (apps and their people, shares, costs, loans, plan start)</label>
-      <button onClick={go2}>Import now</button> <button className="g" onClick={onCancel}>Cancel</button>
+      {imp.json ? <label className="ck"><input type="checkbox" checked={replace} onChange={(e) => setReplace(e.target.checked)} /> Replace everything in this workspace with the backup (untick to add to it)</label> : null}
+      <label className="ck"><input type="checkbox" checked={useCfg} onChange={(e) => setUseCfg(e.target.checked)} /> Also apply the settings from the file (apps, people and percentages, loans, plan start, promo budget)</label>
+      <button onClick={go2}>{imp.json ? 'Restore now' : 'Sync now'}</button> <button className="g" onClick={onCancel}>Cancel</button>
     </div>
   );
 }
@@ -91,7 +103,7 @@ export default function Settings() {
       if (W.cfg.groups[gname].owner) await saveGroupCfg(gname, (x) => { x.params = { ...(x.params || {}), ...params }; });
     }
     await saveCfg({
-      open: n('so'), cashFrom: s.sf || '', planStart: s.sps || '', planMonths: Math.max(1, n('spn') || 13), bd: Math.min(1, Math.max(0.01, n('sbd') / 100)), promoBudget: n('spb'), promoLead: Math.max(0, Math.round(n('spl'))),
+      open: n('so'), cashFrom: '', planStart: s.sps || '', planMonths: Math.max(1, n('spn') || 13), bd: Math.min(1, Math.max(0.01, n('sbd') / 100)), promoBudget: n('spb'), promoLead: Math.max(0, Math.round(n('spl'))),
       c: n('sc'), b: n('sb'), kw: n('sk'), kp: n('su'), rebase: Math.max(1, n('sre') || 7), fmin: n('sfl') || 0.2, fmax: n('sfh') || 3, promoDelay: n('spd'), auto: s.auto,
     });
   });
@@ -109,8 +121,7 @@ export default function Settings() {
           <div className="c"><b>Cash and plan</b>
             <p><small>You are “{c.me}” in the investor lists. Platform share, payout lag and the investment pool are set per group on the Apps tab.</small></p>
             <div className="form">
-              {I('so', 'Cash in hand before the plan starts', 'number', 'Your real cash on the plan start date. Money recorded after the “count cash from” date is added to it.')}
-              {I('sf', 'Count cash from this date', 'date', 'Leave blank to count everything')}
+              {I('so', 'Cash in hand when the plan starts', 'number', 'Cash in hand = this + all money in − all money out recorded from the plan start month.')}
               {I('sps', 'Plan start month', 'month', 'Blank = this month')}
               {I('spn', 'Plan length, months', 'number', 'Your plan shows up to ' + limits().months + ' months from today (' + limits().name + ' plan).')}
               {I('sbd', 'Share of your total income that comes from these apps, %', 'number', 'The rest is estimated as other income')}
@@ -118,7 +129,7 @@ export default function Settings() {
               {I('spl', 'Promotion is paid this many months before it runs', 'number', '1 = last month’s money pays for this month’s promo')}
             </div>
           </div>
-          <div className="c"><b>Monthly costs</b><p><small>Expense categories and their budgets now live on the Expense tab.</small></p><button className="g" type="button" onClick={() => go('exp')}>Open Expense</button></div>
+          <div className="c"><b>Monthly costs</b><p><small>Spending categories and their budgets live on the Money out tab.</small></p><button className="g" type="button" onClick={() => go('exp')}>Open Money out</button></div>
           <div className="c"><b>Forecast tuning</b>
             {c.paramsFrom ? <p><small>These come from your shared group, so everyone in it sees the same forecast. Only its owner can change them.</small></p> : null}
             <label className="chk"><input type="checkbox" checked={s.auto} onChange={(e) => setS((o) => ({ ...o, auto: e.target.checked }))} /> Tune decay and promo effect from my recorded days (the numbers below are the starting point)</label>

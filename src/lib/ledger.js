@@ -2,7 +2,7 @@
 import { D, W, grpOf, groupNames } from './state.js';
 import { sum, mo, nextM, today } from './core.js';
 import { horizonEnd } from './plan.js';
-import { EXP, ecats, CAT_RULES, catFromNote, LIVING, calc, ledSum, otherPred } from './calc.js';
+import { groupInvestors, EXP, ecats, CAT_RULES, catFromNote, LIVING, calc, ledSum, otherPred, isIn, isOut } from './calc.js';
 
 const expRows = (m) => D.led.filter((r) => r.cat.startsWith(EXP) && (!m || mo(r.d) === m));
 const catName = (r) => r.cat.slice(EXP.length);
@@ -42,13 +42,18 @@ function otherSeries(ms) {
 }
 
 
+// Money in and money out: every entry that moves YOUR cash, by the same rule the cash total uses (see isIn / isOut in calc.js).
+const inRows = (m) => D.led.filter((r) => isIn(r) && (!m || mo(r.d) === m));
+const outRows = (m) => D.led.filter((r) => isOut(r) && (!m || mo(r.d) === m));
+const inLabel = (r) => (r.cat === 'Other income' ? srcName(r) : r.cat === 'New loan' ? 'Loan received' : r.cat.startsWith('Return:') ? 'Return on investment' : 'Profit share');
+const outLabel = (r) => (r.cat.startsWith(EXP) ? catName(r) : r.cat === 'Loan repayment' ? 'Loan payment' : 'Invested (my money)');
 const loanRows = () => D.led.filter((r) => r.cat === 'Loan repayment' || r.cat === 'New loan');
 
 const BD_RE = /^(Earning \(received\)|Invest|Return|Profit share)/;
 const bdRows = () => D.led.filter((r) => BD_RE.test(r.cat));
 const bdCatList = (g) => {
   const c = W.cfg, gc = c.groups[g] || c.groups[groupNames()[0]];
-  return ['Earning (received)', ...gc.investors.flatMap((n) => ['Invest: ' + n, 'Return: ' + n]), ...(gc.investors.includes(c.me) ? ['Invest (loan-funded): ' + c.me] : []), ...gc.partners.map((p) => 'Profit share: ' + p[0])];
+  return ['Earning (received)', ...groupInvestors(g in c.groups ? g : groupNames()[0]).flatMap((n) => ['Invest: ' + n, 'Return: ' + n]), ...(groupInvestors(g in c.groups ? g : groupNames()[0]).includes(c.me) ? ['Invest (loan-funded): ' + c.me] : []), ...gc.partners.map((p) => 'Profit share: ' + p[0])];
 };
 const bdLabel = (cat) => {
   let m;
@@ -122,4 +127,4 @@ function ivModel(groups, me) {
 }
 
 
-export { expRows, catName, suggestCat, livingStray, otherRows, srcOn, srcName, otherBySource, otherSeries, loanRows, BD_RE, bdRows, bdCatList, bdLabel, ivModel };
+export { inRows, outRows, inLabel, outLabel, expRows, catName, suggestCat, livingStray, otherRows, srcOn, srcName, otherBySource, otherSeries, loanRows, BD_RE, bdRows, bdCatList, bdLabel, ivModel };

@@ -1,5 +1,7 @@
 import { f, bdt, pct } from '../lib/core.js';
 import { isPro, limits } from '../lib/plan.js';
+import { W } from '../lib/state.js';
+import { calc, cashFromDate } from '../lib/calc.js';
 import { ui, render } from '../lib/state.js';
 
 // A big number with a caption, and an optional bar for actual / predicted.
@@ -86,3 +88,14 @@ export const ProNote = ({ what }) => (isPro() ? null : (
     <b>Free plan: {limits().months} months ahead.</b> <small>{what || 'Pro predicts up to 12 months and gives expense suggestions.'} Pro subscriptions open soon.</small>
   </div>
 ));
+
+// The cash arithmetic, in one line anyone can check: opening + money in − money out.
+export function CashMath() {
+  const k = calc(), cf = cashFromDate();
+  return (
+    <div className="c">
+      <div className="hd"><b>Cash in hand</b><span className={'n' + (k.cash < 0 ? ' neg' : '')} style={{ fontSize: 22 }}>{bdt(k.cash)}</span></div>
+      <small>= opening {bdt(+W.cfg.open || 0)} + money in {bdt(k.cin)} − money out {bdt(k.cout)}{cf ? ', counted from ' + cf : ''}. Investments made by other people, and investments paid for with a loan, are not in these numbers.</small>
+    </div>
+  );
+}

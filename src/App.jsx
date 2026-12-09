@@ -24,7 +24,7 @@ const IC = {
   agency: '<rect x="2" y="7" width="20" height="14" rx="2" /><path d="M16 7V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v2"/>',
   set: '<path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/>',
 };
-const TABS = [['dash', 'Dashboard', Dashboard], ['other', 'Earning', Earning], ['exp', 'Expense', Expense], ['loans', 'Loans', Loans], ['bd', 'Investments', BDApps], ['plan', 'Plan', Plan], ['agency', 'Agency', Agency], ['set', 'Settings', Settings]];
+const TABS = [['dash', 'Dashboard', Dashboard], ['other', 'Money in', Earning], ['exp', 'Money out', Expense], ['loans', 'Loans', Loans], ['bd', 'Investments', BDApps], ['plan', 'Plan', Plan], ['agency', 'Agency', Agency], ['set', 'Settings', Settings]];
 
 export default function App() {
   useStore(); // redraw whenever the shared state changes

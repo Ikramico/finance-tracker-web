@@ -117,7 +117,7 @@ export function parseWorkbook(X, buf, cfg) {
   const ps = S.find((x) => x && typeof x[0] === 'string' && x[0].startsWith('Plan start month'));
   if (ps && isNum(ps[1])) {
     c.planStart = serialDate(ps[1]).slice(0, 7);
-    c.cashFrom = c.planStart + '-01';
+    c.cashFrom = '';
   }
   const lh = S.findIndex((x) => x && x[0] === 'Loan' && x[1] === 'Principal (BDT)');
   if (lh >= 0) {
@@ -158,11 +158,18 @@ export async function runImport(IMP, replace, useCfg) {
     grp = { daily: IMP.daily.filter((r) => apps.has(r.app)), base: IMP.base.filter((r) => apps.has(r.app)), led: IMP.led.filter(inG).map((r) => ({ ...r, cat: toStore(r.cat, gname) })) };
     own = { daily: IMP.daily.filter((r) => !apps.has(r.app)), base: IMP.base.filter((r) => !apps.has(r.app)), led: IMP.led.filter((r) => !inG(r)) };
   }
+  // A backup (JSON) restores exactly what it holds (replace). An Excel file is synced: its rows replace the Excel rows already
+  // here, and entries that only exist in the app stay.
+  const stats = [];
   const send = async (ws, part, rep, extra) => {
-    const CH = 1500, steps = Math.max(1, Math.ceil(Math.max(part.daily.length, part.led.length, part.base.length) / CH));
+    if (!IMP.json) {
+      const r = await api('POST', `/ws/${ws}/import`, { sync: true, led: part.led });
+      stats.push(r.sync);
+    }
+    const CH = 1500, steps = Math.max(1, Math.ceil(Math.max(part.daily.length, part.base.length, IMP.json ? part.led.length : 0) / CH));
     for (let i = 0; i < steps; i++) {
       const sl = (arr) => arr.slice(i * CH, (i + 1) * CH);
-      await api('POST', `/ws/${ws}/import`, { replace: rep && i === 0, daily: sl(part.daily), led: sl(part.led), base: sl(part.base), ...(extra && i === 0 ? extra : {}) });
+      await api('POST', `/ws/${ws}/import`, { replace: IMP.json && rep && i === 0, daily: sl(part.daily), base: sl(part.base), led: IMP.json ? sl(part.led) : [], ...(extra && i === 0 ? extra : {}) });
     }
   };
   await send(W.id, own, replace, IMP.json ? { osrc: IMP.osrc || [], ecat: IMP.ecat || [] } : null);
@@ -189,6 +196,7 @@ export async function runImport(IMP, replace, useCfg) {
   }
   await load();
   setUI({ tab: 'dash' });
+  return stats.reduce((t, x) => ({ added: t.added + x.added, matched: t.matched + x.matched, removed: t.removed + x.removed, kept: t.kept + x.kept }), { added: 0, matched: 0, removed: 0, kept: 0 });
 }
 
 // ---- export and backup -----------------------------------------------------
@@ -229,3 +237,19 @@ export const freezeBase = run(async () => {
   await load();
   render();
 });
+
+// What a re-import of this Excel would do, shown before anything is saved. Same matching as the server:
+// same date, category and amount, one for one. Entries that exist only in the app are always kept.
+export function previewSync(IMP) {
+  const key = (r) => r.d + '|' + r.cat + '|' + Math.round(+r.amt * 100), pool = new Map();
+  D.led.forEach((r) => pool.set(key(r), [...(pool.get(key(r)) || []), r]));
+  let matched = 0, fresh = 0;
+  const used = new Set();
+  for (const r of IMP.led) {
+    const hit = (pool.get(key(r)) || []).shift();
+    if (hit) { matched++; used.add(hit.id); } else fresh++;
+  }
+  const rest = D.led.filter((r) => !used.has(r.id));
+  const removed = rest.filter((r) => r.src === 'xlsx' && !r.shared), kept = rest.filter((r) => !(r.src === 'xlsx' && !r.shared));
+  return { matched, fresh, removed: removed.length, kept: kept.length, keptRows: kept.slice().sort((a, b) => (a.d < b.d ? 1 : -1)).slice(0, 12) };
+}

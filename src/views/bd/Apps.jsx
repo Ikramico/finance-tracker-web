@@ -3,7 +3,7 @@ import { W, groupNames } from '../../lib/state.js';
 import { api, run, load, saveCfg, saveGroupCfg, toast } from '../../lib/actions.js';
 import SharePanel from './Share.jsx';
 import { f, today, GDEF } from '../../lib/core.js';
-import { calc } from '../../lib/calc.js';
+import { calc, groupInvestors } from '../../lib/calc.js';
 
 // Apps tab: add apps, and set the people, percentages and investment behind each group of apps.
 const L = (s) => s.split(',').map((x) => x.trim()).filter(Boolean);
@@ -139,13 +139,17 @@ function GroupsCard() {
 
 function GroupCard({ g, k }) {
   const gc = W.cfg.groups[g], list = W.cfg.apps.filter((a) => W.cfg.appGroup[a] === g), t = k.G[g];
-  const [s, setS] = useState({ gn: g, gs: +(gc.share * 100).toFixed(4), gl: gc.lag, gp: +(gc.pool * 100).toFixed(4), gi: gc.investors.join(', '), gr: gc.partners.map((p) => p.join(':')).join(', ') });
+  const invNames = groupInvestors(g), allNames = [...new Set([...invNames, ...gc.partners.map((p) => p[0])])];
+  const [s, setS] = useState({ gn: g, gs: +(gc.share * 100).toFixed(4), gl: gc.lag, gp: +(gc.pool * 100).toFixed(4) });
+  const [ppl, setPpl] = useState(allNames.map((n) => ({ name: n, inv: invNames.includes(n), pct: (gc.partners.find((p) => p[0] === n) || [0, 0])[1] })));
+  const setP = (i, k, v) => setPpl((all) => all.map((x, j) => (j === i ? { ...x, [k]: v } : x)));
+  const pctSum = ppl.reduce((t, x) => t + (+x.pct || 0), 0);
   const u = (key) => (e) => setS((o) => ({ ...o, [key]: e.target.value }));
   const I = (key, label, type = 'number') => <label>{label}<input type={type} step={type === 'number' ? 'any' : undefined} value={s[key]} onChange={u(key)} /></label>;
   const save = run(async () => {
     const name = s.gn.trim() || g;
     if (name !== g && W.cfg.groups[name]) throw new Error('A group with that name already exists.');
-    const val = { share: (+s.gs || 0) / 100, lag: +s.gl || 0, pool: (+s.gp || 0) / 100, investors: L(s.gi), partners: parsePartners(s.gr) };
+    const val = { share: (+s.gs || 0) / 100, lag: +s.gl || 0, pool: (+s.gp || 0) / 100, investors: ppl.filter((x) => x.inv && x.name.trim()).map((x) => x.name.trim()), partners: ppl.filter((x) => x.name.trim() && +x.pct > 0).map((x) => [x.name.trim(), +x.pct]) };
     if (gc.shared) {
       // The group keeps names as its owner wrote them: your own name goes back to the name you have in the group.
       const back = (n) => (n === W.cfg.me ? gc.who : n);
@@ -176,9 +180,20 @@ function GroupCard({ g, k }) {
         {I('gs', 'Platform share of app revenue, %')}
         {I('gl', 'Payout lag, months')}
         {I('gp', 'Investment-return pool, % of earning')}
-        {I('gi', 'Investors (comma separated)', 'text')}
-        {I('gr', 'Profit partners, name:percent', 'text')}
       </div>
+      <b style={{ fontSize: 13 }}>People and percentages</b>
+      <table><tbody>
+        <tr><th>Name</th><th>Invests money</th><th>Profit share, %</th><th></th></tr>
+        {ppl.map((x, i) => (
+          <tr key={i}>
+            <td><input value={x.name} onChange={(e) => setP(i, 'name', e.target.value)} /></td>
+            <td><input type="checkbox" checked={x.inv} onChange={(e) => setP(i, 'inv', e.target.checked)} /></td>
+            <td><input type="number" step="any" style={{ width: 90 }} value={x.pct} onChange={(e) => setP(i, 'pct', e.target.value)} /></td>
+            <td><button className="g" onClick={() => setPpl((all) => all.filter((_, j) => j !== i))}>×</button></td>
+          </tr>
+        ))}
+        <tr><td colSpan={4}><button className="g" onClick={() => setPpl((all) => [...all, { name: '', inv: true, pct: 0 }])}>Add a person</button> <small>Profit shares add up to {+pctSum.toFixed(2)}%{Math.abs(pctSum - 100) > 0.01 && pctSum > 0 ? ' (they are scaled to 100%)' : ''}.</small></td></tr>
+      </tbody></table>
       <small>Still to recover: {f(t.tot)}. The pool pays investors back first, in proportion to what each still has to recover; the rest is split by the profit percentages.</small><br />
       {gc.shared && !gc.owner ? <small>Only the owner can change these numbers.</small> : <><button onClick={save}>Save</button> {list.length || gc.shared ? null : <button className="g" onClick={del}>Delete group</button>}</>}
       <SharePanel g={g} />

@@ -4,11 +4,11 @@ import { api, run, load, delL, toast } from '../lib/actions.js';
 import { f, bdt, sum, mo, today, nextM, mlabel } from '../lib/core.js';
 import { PAL } from '../lib/theme.js';
 import { monthView } from '../lib/calc.js';
-import { otherRows, otherBySource, otherSeries, srcName } from '../lib/ledger.js';
+import { otherRows, otherBySource, otherSeries, srcName, inRows, inLabel } from '../lib/ledger.js';
 import { go, goBd, editRow } from '../lib/nav.js';
 import ChartBox from '../components/ChartBox.jsx';
-import { Tile, Paged, LR } from '../components/ui.jsx';
-import { EarnForm } from '../components/Forms.jsx';
+import { Tile, Paged, LR, CashMath } from '../components/ui.jsx';
+import { MoneyInForm } from '../components/Forms.jsx';
 
 // Earning: money that does not come from the apps (agency, freelance, a job, anything else).
 // Entries are ledger rows with category "Other income" and the source name in "party", so they count in cash and the plan.
@@ -59,7 +59,7 @@ export default function Earning() {
   const cm = mo(today()), mv = monthView(cm), all = otherRows(), S = D.osrc || [];
   const months = [...new Set([...all.map((r) => mo(r.d)), ...[...Array(12)].map((_, i) => nextM(cm, i))])].sort();
   const sel = ui.otM && months.includes(ui.otM) ? ui.otM : cm, by = otherBySource(sel);
-  const last3 = sum([1, 2, 3], (i) => sum(otherRows(nextM(cm, -i)), (r) => r.amt)), ytd = sum(all.filter((r) => r.d.slice(0, 4) === cm.slice(0, 4)), (r) => r.amt);
+  const allIn = inRows(), last3 = sum([1, 2, 3], (i) => sum(inRows(nextM(cm, -i)), (r) => r.amt)), ytd = sum(allIn.filter((r) => r.d.slice(0, 4) === cm.slice(0, 4)), (r) => r.amt);
   const e = ui.editE && D.led.find((r) => r.id === ui.editE);
   const [fill, setFill] = useState(null);
   const delSrc = run(async (id) => {
@@ -70,20 +70,21 @@ export default function Earning() {
   const dif = (a, p) => <td className={a - p < 0 ? 'neg' : ''}>{a - p > 0 ? '+' : a - p < 0 ? '−' : ''}{f(Math.abs(a - p))}</td>;
   return (
     <>
+      <CashMath />
       <div className="stats">
-        <Tile l="This month, predicted" v={mv.predOther} s={S.length ? 'from your sources' : 'estimate from Settings'} />
-        <Tile l="This month, recorded" v={mv.actOther} s="so far" ratio={mv.predOther > 0 ? mv.actOther / mv.predOther : null} />
+        <Tile l="Money in this month, planned" v={mv.predIn} s="returns, profit, income" />
+        <Tile l="Money in this month, recorded" v={mv.actIn} s="so far" ratio={mv.predIn > 0 ? mv.actIn / mv.predIn : null} />
         <Tile l="Last 3 months" v={last3} s="recorded" />
         <Tile l="This year" v={ytd} s="recorded" />
       </div>
       <div className="side2">
         <div>
-          <div className="c"><b>{e ? 'Edit earning' : 'Add earning'}</b><EarnForm key={'e' + (ui.editE || '') + ui.fk} p="e" e={e || null} /></div>
+          <div className="c"><b>{e ? 'Edit money in' : 'Add money in'}</b><MoneyInForm key={'e' + (ui.editE || '') + ui.fk} p="e" e={e || null} /></div>
           <SourceForm key={fill ? fill.at : 'new'} init={fill ? fill.vals : null} /> {/* "Edit" on a source below fills the boxes */}
         </div>
         <div>
           <div className="c">
-            <div className="hd"><b>BDApps earning (your profit)</b><button className="g" onClick={() => goBd('over')}>Open BDApps</button></div>
+            <div className="hd"><b>Return and profit from investments</b><button className="g" onClick={() => goBd('over')}>Open Investments</button></div>
             <div className="g2"><div><small>Predicted</small><div className="n">{bdt(mv.predApps)}</div></div><div><small>Received</small><div className="n">{bdt(mv.actApps)}</div></div></div>
           </div>
           <div className="c"><b>Predicted and recorded by month</b><OtherChart /><small>Tap a month to see its sources below.</small></div>
@@ -103,10 +104,10 @@ export default function Earning() {
               </div>
             )) : <p>No sources yet. Add the ones you expect money from every month. Until then the Settings share is used as an estimate.</p>}
           </div>
-          <div className="c w"><b>Recent earning</b>
-            <Paged id="earn" rows={all} empty={<p>No earning recorded yet.</p>}>
+          <div className="c w"><b>All money in</b>
+            <Paged id="earn" rows={allIn} empty={<p>Nothing recorded yet.</p>}>
               {(r) => (
-                <LR key={r.id} pill={srcName(r)} title={r.note} small={r.d} amt={r.amt}>
+                <LR key={r.id} pill={inLabel(r)} title={<>{r.cat.startsWith('Return:') || r.cat.startsWith('Profit') ? r.grp || '' : ''}{r.note ? (r.grp ? ' · ' : '') + r.note : ''}</>} small={r.d + (r.added_by ? ' · added by ' + r.added_by : '')} amt={r.amt}>
                   <button className="g" onClick={() => editRow('editE', r.id)}>Edit</button> <button className="d" onClick={() => delL(r.id)}>Delete</button>
                 </LR>
               )}
