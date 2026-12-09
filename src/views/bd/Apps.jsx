@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { W, groupNames } from '../../lib/state.js';
-import { api, run, load, saveCfg, saveGroupCfg, toast } from '../../lib/actions.js';
+import { api, run, load, saveCfg, saveGroupCfg, wsOfGroup, toast } from '../../lib/actions.js';
 import SharePanel from './Share.jsx';
 import { f, today, GDEF } from '../../lib/core.js';
 import { calc, groupInvestors } from '../../lib/calc.js';
@@ -141,7 +141,7 @@ function GroupCard({ g, k }) {
   const gc = W.cfg.groups[g], list = W.cfg.apps.filter((a) => W.cfg.appGroup[a] === g), t = k.G[g];
   const invNames = groupInvestors(g), allNames = [...new Set([...invNames, ...gc.partners.map((p) => p[0])])];
   const [s, setS] = useState({ gn: g, gs: +(gc.share * 100).toFixed(4), gl: gc.lag, gp: +(gc.pool * 100).toFixed(4) });
-  const [ppl, setPpl] = useState(allNames.map((n) => ({ name: n, inv: invNames.includes(n), pct: (gc.partners.find((p) => p[0] === n) || [0, 0])[1] })));
+  const [ppl, setPpl] = useState(allNames.map((n) => ({ orig: n, name: n, inv: invNames.includes(n), pct: (gc.partners.find((p) => p[0] === n) || [0, 0])[1] })));
   const setP = (i, k, v) => setPpl((all) => all.map((x, j) => (j === i ? { ...x, [k]: v } : x)));
   const pctSum = ppl.reduce((t, x) => t + (+x.pct || 0), 0);
   const u = (key) => (e) => setS((o) => ({ ...o, [key]: e.target.value }));
@@ -149,11 +149,22 @@ function GroupCard({ g, k }) {
   const save = run(async () => {
     const name = s.gn.trim() || g;
     if (name !== g && W.cfg.groups[name]) throw new Error('A group with that name already exists.');
+    // People whose name was changed: their money entries move to the new name too, so nothing is lost.
+    const people = ppl.filter((x) => x.name.trim());
+    const renamed = people.filter((x) => x.orig && x.orig !== x.name.trim());
+    for (const x of renamed) {
+      if (x.orig === W.cfg.me) throw new Error('Your own name is not changed here. Add a new person instead, or keep this one.');
+      if (people.some((y) => y !== x && y.name.trim() === x.name.trim())) throw new Error(`There are two people called "${x.name.trim()}".`);
+    }
+    for (const x of renamed) {
+      await api('POST', `/ws/${wsOfGroup(g)}/person-rename`, { from: x.orig, to: x.name.trim(), grp: gc.shared ? '' : g, first: groupNames()[0] === g });
+    }
     const val = { share: (+s.gs || 0) / 100, lag: +s.gl || 0, pool: (+s.gp || 0) / 100, investors: ppl.filter((x) => x.inv && x.name.trim()).map((x) => x.name.trim()), partners: ppl.filter((x) => x.name.trim() && +x.pct > 0).map((x) => [x.name.trim(), +x.pct]) };
     if (gc.shared) {
       // The group keeps names as its owner wrote them: your own name goes back to the name you have in the group.
       const back = (n) => (n === W.cfg.me ? gc.who : n);
       await saveGroupCfg(g, (x) => { x.groups[g] = { ...x.groups[g], ...val, investors: val.investors.map(back), partners: val.partners.map((p) => [back(p[0]), p[1]]) }; });
+      setPpl((all) => all.map((x) => ({ ...x, orig: x.name.trim() })));
       toast('Saved');
       return;
     }
@@ -162,7 +173,8 @@ function GroupCard({ g, k }) {
     const appGroup = Object.fromEntries(Object.entries(W.cfg.appGroup).map(([a, x]) => [a, x === g ? name : x]));
     if (name !== g) await api('POST', `/ws/${W.id}/group-rename`, { from: g, to: name }); // money entries follow the new name
     await saveCfg({ groups, appGroup });
-    if (name !== g) await load();
+    if (name !== g || renamed.length) await load();
+    setPpl((all) => all.map((x) => ({ ...x, orig: x.name.trim() })));
     toast('Saved');
   });
   const del = run(async () => {
@@ -181,7 +193,7 @@ function GroupCard({ g, k }) {
         {I('gl', 'Payout lag, months')}
         {I('gp', 'Investment-return pool, % of earning')}
       </div>
-      <b style={{ fontSize: 13 }}>People and percentages</b>
+      <b style={{ fontSize: 13 }}>People and percentages</b> <small>Type a new name (for example Mahir Vai in place of Other investor) and press Save. Their past entries are renamed with them.</small>
       <table><tbody>
         <tr><th>Name</th><th>Invests money</th><th>Profit share, %</th><th></th></tr>
         {ppl.map((x, i) => (
@@ -192,7 +204,7 @@ function GroupCard({ g, k }) {
             <td><button className="g" onClick={() => setPpl((all) => all.filter((_, j) => j !== i))}>×</button></td>
           </tr>
         ))}
-        <tr><td colSpan={4}><button className="g" onClick={() => setPpl((all) => [...all, { name: '', inv: true, pct: 0 }])}>Add a person</button> <small>Profit shares add up to {+pctSum.toFixed(2)}%{Math.abs(pctSum - 100) > 0.01 && pctSum > 0 ? ' (they are scaled to 100%)' : ''}.</small></td></tr>
+        <tr><td colSpan={4}><button className="g" onClick={() => setPpl((all) => [...all, { orig: '', name: '', inv: true, pct: 0 }])}>Add a person</button> <small>Profit shares add up to {+pctSum.toFixed(2)}%{Math.abs(pctSum - 100) > 0.01 && pctSum > 0 ? ' (they are scaled to 100%)' : ''}.</small></td></tr>
       </tbody></table>
       <small>Still to recover: {f(t.tot)}. The pool pays investors back first, in proportion to what each still has to recover; the rest is split by the profit percentages.</small><br />
       {gc.shared && !gc.owner ? <small>Only the owner can change these numbers.</small> : <><button onClick={save}>Save</button> {list.length || gc.shared ? null : <button className="g" onClick={del}>Delete group</button>}</>}
