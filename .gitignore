@@ -6,5 +6,6 @@ dist
 .data
 .vercel
 *.log
+*.zip
 android
 ios

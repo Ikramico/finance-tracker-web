@@ -1,7 +1,7 @@
 import { defineConfig, loadEnv, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 
-// `npm run dev` serves the React app and the API together on one port. On Vercel the same API runs as a function.
+// `bun run dev` serves the React app and the API together on one port. On Vercel the same API runs as a function.
 // With DATABASE_URL=pglite:./.data/dev the API uses a local Postgres (PGlite) instead of Neon, so nothing else is needed.
 const apiDev = (mode: string): Plugin => ({
   name: 'finance-api-dev',

@@ -10,11 +10,11 @@ The reasoning is in [`docs/SYSTEM_DESIGN_SECURITY_BILLING.md`](docs/SYSTEM_DESIG
 ## Run it on your computer
 
 ```bash
-npm install
+bun install
 cp .env.example .env     # fill SECRET and MFA_KEY (the file says how); DATABASE_URL=pglite:./.data/dev needs no account
-npm run dev              # app and API together on http://localhost:5173
-npm test                 # 56 integration tests against a real Postgres engine
-npm run typecheck        # server and client
+bun run dev              # app and API together on http://localhost:5173
+bun run test             # 56 integration tests against a real Postgres engine
+bun run typecheck        # server and client
 ```
 
 `pglite:` keeps a small Postgres in the `.data` folder, so you can try everything without Neon.
@@ -35,7 +35,7 @@ npm run typecheck        # server and client
 
 1. Create your account in the app and turn on two-factor sign-in (Settings, Security). Save the recovery codes.
 2. On your own computer, with the production `DATABASE_URL`:
-   `DATABASE_URL="postgresql://..." npm run make-admin -- yourusername`
+   `DATABASE_URL="postgresql://..." bun run make-admin -- yourusername`
 3. Sign in again. An **Admin** tab appears. There is no admin setting in Vercel any more: the role lives in the database,
    and only someone with database access can create the first one. Later staff are given roles inside the app (Admin, Staff).
 

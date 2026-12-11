@@ -1,5 +1,5 @@
 // Makes an existing account the first owner. Run on YOUR machine with the production DATABASE_URL:
-//   DATABASE_URL=... npm run make-admin -- yourusername
+//   DATABASE_URL=... bun run make-admin -- yourusername
 // Proof of ownership is access to the database, not a name in a setting. Later admins are granted from inside the app.
 import { audit } from '../server/audit.js';
 import { Q, setDb } from '../server/db.js';
@@ -12,7 +12,7 @@ if ((process.env.DATABASE_URL ?? '').startsWith('pglite:')) {
 }
 const username = (process.argv[2] ?? '').trim().toLowerCase();
 if (!username) {
-  console.error('Usage: npm run make-admin -- <username>');
+  console.error('Usage: bun run make-admin -- <username>');
   process.exit(1);
 }
 await migrate();

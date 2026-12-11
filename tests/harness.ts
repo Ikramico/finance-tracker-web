@@ -102,7 +102,7 @@ export async function enableMfa(c: Client): Promise<{ secret: string; codes: str
   return { secret, codes: e.json.recoveryCodes };
 }
 
-/** Gives an account an admin role directly in the database (what `npm run make-admin` does), after it has two-factor on. */
+/** Gives an account an admin role directly in the database (what `bun run make-admin` does), after it has two-factor on. */
 export async function makeStaff(w: World, c: Client, u: string, roles: string[] = ['owner']): Promise<{ secret: string }> {
   const { secret } = await enableMfa(c);
   const [row] = await w.db.q('select id from users where u = $1', [u]);
