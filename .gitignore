@@ -1,4 +1,10 @@
 node_modules
-.vercel
+dist
 .env
-.DS_Store
+.env.*
+!.env.example
+.data
+.vercel
+*.log
+android
+ios

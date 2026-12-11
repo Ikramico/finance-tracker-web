@@ -1,113 +1,107 @@
-# Finance Tracker
+# Finance Tracker (v4, TypeScript)
 
-Daily app revenue, ledger, loans, investors per app, monthly plan, predicted-vs-actual and a shared agency book, built from Finance_Tracker.xlsx and the agency workbook.
-React + Vite frontend (`src/`), one Express function (`api/index.js`), Neon Postgres.
+Daily app revenue, a ledger, loans, investors per app, a monthly cash plan, predicted-versus-actual, and a shared agency book.
+React + Vite frontend (`src/`), one Express API that runs as a single Vercel function (`api/index.ts`, `server/`), Neon Postgres.
+Everything is TypeScript with `strict` on, and unused imports are compile errors.
 
-## Deploy (GitHub + Vercel)
+v4 replaces the old token login and the env-var admin with real account security and automatic plan billing.
+The reasoning is in [`docs/SYSTEM_DESIGN_SECURITY_BILLING.md`](docs/SYSTEM_DESIGN_SECURITY_BILLING.md).
 
-1. Push this folder to a GitHub repo. Do not commit `.env` or `node_modules` (already in `.gitignore`).
-2. Create a Neon project and copy its connection string (the pooled one, starts with `postgresql://`).
-3. In Vercel: Add New > Project > import the repo. Framework preset: **Vite** (build `vite build`, output `dist`; `vercel.json` already says so).
-4. Before deploying, open Settings > Environment Variables and add, for Production, Preview and Development:
-   - `DATABASE_URL` = your Neon connection string
-   - `SECRET` = a long random string (32+ characters) that signs logins
-   - `ALLOW_REGISTER` = `0` (optional: add after you have created your account, so nobody else can sign up)
-5. Deploy. Tables are created on the first request.
-6. Open `https://YOUR-APP.vercel.app/api/health`. You should see `{"ok":true}`. If you see a "Server not configured" message, a variable is missing; add it and redeploy.
+## Run it on your computer
 
-## Agency book (shared with Taqi)
+```bash
+npm install
+cp .env.example .env     # fill SECRET and MFA_KEY (the file says how); DATABASE_URL=pglite:./.data/dev needs no account
+npm run dev              # app and API together on http://localhost:5173
+npm test                 # 56 integration tests against a real Postgres engine
+npm run typecheck        # server and client
+```
 
-1. Taqi creates his own account on the same site.
-2. In the Agency tab (Settings), you add him by username. He then sees the agency book and nothing else of yours.
-3. First time: Agency tab > choose your agency Excel > preview > create the book and import.
-4. On any ledger entry, tick "Also record in the Agency book" (it ticks itself if the text says "agency"). Set who you are under Agency > Settings.
+`pglite:` keeps a small Postgres in the `.data` folder, so you can try everything without Neon.
 
-## First use
+## Deploy (GitHub + Vercel + Neon)
 
-Create an account, open Settings, choose your `Finance_Tracker.xlsx` under "Data", check the preview, and Import.
-It reads the Daily, Ledger, Baseline and Setup sheets (apps, shares, costs, loans, plan start).
+1. Push this folder to GitHub (`.env`, `node_modules` and `.data` are already ignored).
+2. Create a Neon project and copy the **pooled** connection string.
+3. Vercel: Add New, Project, import the repo (framework Vite; `vercel.json` already sets the build, the API route, security headers and the daily job).
+4. Environment variables (Production, Preview and Development):
+   `DATABASE_URL`, `SECRET`, `MFA_KEY` (see `.env.example`), and `CRON_SECRET` (any long random string; Vercel sends it to the daily job).
+5. Deploy, then open `https://YOUR-APP.vercel.app/api/health`. It should answer `{"ok":1}`.
+   If anything shows "Server is not configured", the Vercel log names the missing variable.
+   **Check this first**: the API is TypeScript running as a Vercel function, which I could not deploy from here.
+6. Tables are created or upgraded on the first request (versioned migrations in `server/migrations.ts`).
 
-## Tabs
+### Your first admin
 
-- **Dashboard**: this month (cash in hand, investment return, earning from BDApps and other sources, expense, loan instalments, each predicted vs actual), last / this / next month, BDApps, other earning, cash and loans.
-- **Earning**: money from outside the apps, with expected monthly amounts per source.
-- **Expense**: money out, one category per entry, with a monthly budget per category.
-- **Loans**: the loan register, payments and new borrowing.
-- **BDApps**: Overview, Daily, Money, Forecast, Promotion, Apps (groups), Investments, Predicted vs actual.
-- **Plan, Agency, Settings**.
-- The **+** button adds an expense, an earning or a loan entry from any screen.
+1. Create your account in the app and turn on two-factor sign-in (Settings, Security). Save the recovery codes.
+2. On your own computer, with the production `DATABASE_URL`:
+   `DATABASE_URL="postgresql://..." npm run make-admin -- yourusername`
+3. Sign in again. An **Admin** tab appears. There is no admin setting in Vercel any more: the role lives in the database,
+   and only someone with database access can create the first one. Later staff are given roles inside the app (Admin, Staff).
 
-Investment return (your own money coming back) is money in but not earning. Earning is your profit from the apps plus other sources.
-Promotion is paid in advance (Settings, default 1 month before it runs). Investor money in the ledger pays for promo first; only the promo above it is charged to your cash.
+Roles: `support` (suspend, sign devices out), `billing` (payments, plans, prices, manual grants), `owner` (everything, grants roles).
+Every admin change asks for a reason and a fresh authenticator code, and is written to the append-only, hash-chained audit log.
 
-## Database (SQL)
+## Plans and billing
 
-The server creates and fills its tables on the first request, so deploying is enough. The same steps are in `sql/`, run in order in the Neon SQL editor if you prefer:
+Plans start switched **off with no price**. Set prices in Admin, Plans (the screen asks for a reason and your authenticator code).
 
-1. `001_baseline.sql`: the original schema.
-2. `002_other_earning.sql`: other-earning sources (`osrc`) and an index.
-3. `003_expense_categories.sql`: expense categories (`ecat`), moves old expense names to the new ones, clears the group tag on expenses.
-4. `004_sort_expense_categories.sql`: optional, sorts your existing expenses into the finer categories (from your Excel segments, then by words in the note) and splits the old Living budget.
+**Send money plus signed SMS (default, no merchant account needed).**
+The person sends the price to your bKash number and enters the TrxID. Your phone forwards the bKash confirmation SMS to
+`POST /api/billing/sms-webhook` with JSON `{"from":"bKash","text":"<the sms>"}`. When the TrxID and amount match, Pro starts by itself.
+Set `BKASH_RECEIVE_NUMBER` and `SMS_WEBHOOK_SECRET`, then in an SMS-forwarder app on that phone add the header
+`x-webhook-secret: <your secret>` (or sign the request: `x-timestamp` and `x-signature` = HMAC-SHA256 of `timestamp.body`).
+Anything that does not match (wrong amount, a second payment within a day, a missing SMS) waits in Admin, Payments for you.
+Read "limits" below: this path trusts SMS text.
 
-## Local run
+**bKash hosted checkout (`PAYMENT_PROVIDER=bkash`).** The server creates the payment, sends the person to bKash, and confirms with
+bKash directly before activating anything. Needs a bKash merchant account (see `.env.example`). It is written to bKash's documented
+flow but **has not been run against bKash's sandbox**: do their sandbox checks before turning it on.
 
-    npm install
-    cp .env.example .env     # fill in DATABASE_URL and SECRET
-    npm run dev              # React app and API together at http://localhost:5173
+A daily job (`/api/cron/reconcile`) settles payments whose redirect or SMS was missed, expires abandoned checkouts, and alerts you
+(Telegram or a webhook) about anything waiting more than an hour.
 
-`npm run build` writes the site to `dist/`.
+## Upgrading from the JavaScript version
 
-## Code map (src/)
+- Your Neon data upgrades in place; nothing is dropped.
+- **Everyone must sign in again** (old tokens are not accepted). Old passwords keep working and are upgraded to Argon2id on login.
+- Accounts that used a security question keep it until they make recovery codes (Settings, Security).
+- `ADMIN_USERS` and `ADMIN_KEY` no longer do anything. Use `make-admin` above.
+- Accounts that were Pro keep it (copied into subscriptions). Old pending upgrade requests from the first admin panel are not carried over.
+- Sharing a group, inviting people, or creating an Agency book now needs two-factor on. Agency invites and adding members are owner-only.
+- Invite codes are now 12 characters and expire after 14 days.
+- The hard-coded "Other investor" name from the Excel import can be renamed under Investments, Groups and apps; past entries follow the new name.
 
-- `lib/core.js` helpers and workspace defaults; `lib/state.js` shared state and the `useStore` hook; `lib/actions.js` API client, load/save.
-- `lib/calc.js` forecast, earning split, loans, plan (unchanged logic); `lib/agency.js`, `lib/excel.js`, `lib/sheet.js` Excel and agency logic; `lib/ledger.js` ledger helpers.
-- `views/` one component per tab; `components/` charts, forms, shared pieces.
-- Database and API are unchanged: the `sql/` files and `api/index.js` are the same as before.
+## What is and is not done
 
-## How the cash maths works
+Built and tested: server-side sessions in an HttpOnly cookie; Argon2id with leaked-password check; TOTP with encrypted secrets and replay
+protection; recovery codes; failure-only rate limits with back-off; CSRF header and origin checks; role-based admin with step-up;
+audit log; billing tables, checkout, TrxID matching, activation that cannot run twice; reconciliation job; tenant-isolation tests;
+security headers in `vercel.json`.
 
-- **Money in:** other income, loans you took, returns and profit paid to you.
-- **Money out:** spending, loan payments, and your own money you invested.
-- **Cash in hand = opening cash + money in − money out**, counted from the plan start month. The Money in and Money out tabs show this line with the numbers.
-- Investments made by other people, and investments paid for with a loan, never change your cash. A loan-funded investment is paid back through the loan instalments (money out).
-- Past months show only what was recorded. This month and later use what you recorded, otherwise the forecast and your budgets. Promo you type on Daily is charged to your cash from this month on, except the part investors paid for (Settings › Promo money already paid by investors).
-- Loans: what is still owed is spread evenly from this month to the last month.
-- Everyone who has an investment or return in a group (even if missing from its people list) gets a share of the return pool, split by "still to recover". Profit is split by the profit % set under Groups & apps › People and percentages.
+**Limits you should know about**
+- SMS matching trusts message text. A fake SMS from a spoofed sender could activate one Pro period. Mitigations built in: sender allow-list,
+  one automatic activation per person per day, and Admin, Payments, Paid shows what was automatic so you can check your bKash statement
+  and Revoke any that has no money behind it.
+- A rate limit per account means someone can briefly slow a victim's sign-in by typing wrong passwords. Back-off is capped at 15 minutes.
+- Not built: passkeys, Postgres Row-Level Security, two-person account recovery.
+- The Content-Security-Policy and the screens were type-checked and served in a dev server, but not driven in a real browser here.
+  If the console shows CSP violations after deploy, loosen `vercel.json`.
+- `xlsx@0.18.5` (the last version on npm) has published security advisories. It only reads files you choose, in your own browser;
+  SheetJS recommends installing their newer build from their own site when you can.
 
-## Importing the Excel again
+## Layout
 
-An Excel import is a sync, not a wipe. Money entries are matched one for one by date, category and amount.
-- Entries already in the app that match are kept.
-- New rows in the file are added.
-- Entries that came from an earlier import and are no longer in the file are removed.
-- **Entries that exist only in the app are never deleted**, and an entry you edit in the app is yours from then on.
-- You see these counts before anything is saved. Migration: `sql/006_import_sync.sql` (`led.src`).
+```
+api/index.ts          Vercel function entry
+server/               app, db (Neon / PGlite), migrations, audit, alerts, invites
+  security/           passwords, sessions, mfa, rate limit, guards (csrf, roles, step-up)
+  billing/            providers (manual, bkash), SMS parsing, service (checkout, activation)
+  routes/             auth, workspaces, groups, agency, billing, admin, cron
+scripts/make-admin.ts first owner, run from your computer
+src/                  React app: lib/ (state, calculations, API client), views/, components/
+tests/                integration tests (auth, tenancy, admin, billing)
+docs/                 design documents
+```
 
-## Sharing
-
-- **Shared groups.** On Investments › Groups & apps, a group (its apps, daily revenue, forecast settings, investors, partners and money entries) has a **Share this group** button. Sharing moves the group's data into a shared group you own; your cash, expenses, loans and other income stay private.
-- Invite by **username** (they already have an account) or by a one-time **invite code** (entered at sign-up or Settings › Join). Each person gets a *name in the group* (so their money is counted as theirs) and a role: **Can add and change** or **Can only view**. Only the owner changes percentages, apps, members and forecast settings.
-- Everyone sees the same forecast, investments, returns and payments, and who added each entry. A partner's own cash plan counts only their own rows.
-- **Agency books** work the same way: add a founder by username, or make an invite code.
-- Migration `sql/005_sharing_and_plans.sql` adds this (the API also applies it by itself on start).
-
-## Plans (billing comes later)
-
-| | Free | Pro |
-|---|---|---|
-| Predicts ahead | 4 months | 12 months |
-| Expense suggestions | no | yes |
-| Sharing | yes | yes |
-
-Limits live in `src/lib/plan.js`. Until billing exists, set a plan by hand in the database:
-
-    update users set plan = 'pro' where u = 'someone';
-    update users set plan = 'pro', plan_until = (extract(epoch from now() + interval '30 days') * 1000)::bigint where u = 'someone';
-
-or call `POST /api/admin/plan` with header `x-admin-key: <ADMIN_KEY>` and body `{"u": "someone", "plan": "pro", "days": 30}`. Optional env vars: `ADMIN_KEY`, `ALLOW_REGISTER=0` (close sign-up).
-
-## Android APK (optional)
-
-Edit `capacitor.config.json` and set `server.url` to your Vercel address, then add Capacitor (`npm i -D @capacitor/cli @capacitor/core @capacitor/android`, `npx cap add android`, `npx cap open android`).
-
-See `docs/DESIGN.md` for how it is built and `docs/RESEARCH.md` for the usability test script.
+Mobile app: `capacitor.config.json` points a Capacitor shell at your deployed site, so sign-in cookies work the same way.

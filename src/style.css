@@ -280,3 +280,9 @@ button:disabled{opacity:.45;cursor:default;transform:none;filter:none}
 
 table.n tr.pred td{color:var(--forecast);font-style:italic}
 table.n tr.pred td .tag{font-style:normal}
+
+/* recovery codes and security screens */
+.codes { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin: 8px 0; }
+.codes code { background: var(--raised); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; font-size: 15px; letter-spacing: 1px; text-align: center; user-select: all; }
+.qr { display: block; margin: 8px auto; border-radius: 8px; background: #fff; padding: 6px; }
+.secret { word-break: break-all; font-family: ui-monospace, monospace; font-size: 13px; user-select: all; }
